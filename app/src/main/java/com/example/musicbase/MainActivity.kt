@@ -30,6 +30,7 @@ class MainActivity : ComponentActivity() {
                         youTubeMusicClient = app.container.youTubeMusicClient,
                         homeFeedCacheStore = app.container.homeFeedCacheStore,
                         userLibraryStore = app.container.userLibraryStore,
+                        listeningStatsStore = app.container.listeningStatsStore,
                         lyricsClient = app.container.lyricsClient,
                     ),
                 )

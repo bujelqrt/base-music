@@ -25,6 +25,10 @@ import com.example.musicbase.data.library.UserPlaylist
 import com.example.musicbase.data.lyrics.LyricsClient
 import com.example.musicbase.data.lyrics.LyricsParser
 import com.example.musicbase.data.lyrics.TrackLyrics
+import com.example.musicbase.data.stats.ListeningStatsLogic
+import com.example.musicbase.data.stats.ListeningStatsSnapshot
+import com.example.musicbase.data.stats.ListeningStatsStore
+import com.example.musicbase.data.stats.VinylMilestoneLogic
 import com.example.musicbase.data.youtube.HomeFeedCacheStore
 import com.example.musicbase.data.youtube.YouTubeAudioStream
 import com.example.musicbase.data.youtube.YouTubeHomeSection
@@ -33,6 +37,7 @@ import com.example.musicbase.data.youtube.YouTubeMusicParser
 import com.example.musicbase.data.youtube.YouTubeSearchItem
 import com.example.musicbase.data.youtube.YouTubeStreamHeaderRegistry
 import com.google.common.util.concurrent.ListenableFuture
+import java.util.Calendar
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -69,6 +74,9 @@ data class PlayerUiState(
     val lyrics: TrackLyrics? = null,
     val isLoadingLyrics: Boolean = false,
     val lyricsOffsetMs: Long = 0L,
+    val listeningStats: ListeningStatsSnapshot = ListeningStatsSnapshot(),
+    val equalizerState: EqualizerUiState = EqualizerUiState(),
+    val sleepTimerRemainingMs: Long? = null,
     val isPlaying: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
@@ -81,6 +89,7 @@ class PlayerViewModel(
     private val youTubeMusicClient: YouTubeMusicClient,
     private val homeFeedCacheStore: HomeFeedCacheStore,
     private val userLibraryStore: UserLibraryStore,
+    private val listeningStatsStore: ListeningStatsStore,
     private val lyricsClient: LyricsClient,
 ) : ViewModel() {
 
@@ -102,7 +111,9 @@ class PlayerViewModel(
     private var searchCatalogJob: Job? = null
     private var searchOnlineJob: Job? = null
     private var autoAdvanceJob: Job? = null
+    private var sleepTimerJob: Job? = null
     private var lyricsJob: Job? = null
+    private val equalizerManager = AudioEqualizerManager()
     private var lastLyricsTrackId: Long? = null
     private var lastAutoEndedTrackId: Long? = null
     private var hasRefreshedHomeFromNetwork: Boolean = false
@@ -223,6 +234,71 @@ class PlayerViewModel(
         )
         connectToService()
         loadUserLibrary()
+        loadListeningStats()
+    }
+
+    private fun loadListeningStats() {
+        viewModelScope.launch {
+            val stats = listeningStatsStore.load()
+            _uiState.update { it.copy(listeningStats = stats) }
+        }
+    }
+
+    fun clearRecentHistory() {
+        persistLibrary { snapshot ->
+            snapshot.copy(recentTracks = emptyList())
+        }
+    }
+
+    fun clearListeningStats() {
+        val empty = ListeningStatsSnapshot()
+        _uiState.update { it.copy(listeningStats = empty) }
+        viewModelScope.launch {
+            listeningStatsStore.save(empty)
+        }
+    }
+
+    fun refreshEqualizer() {
+        val eqState = equalizerManager.refreshState()
+        _uiState.update { it.copy(equalizerState = eqState) }
+    }
+
+    fun setEqualizerEnabled(enabled: Boolean) {
+        val eqState = equalizerManager.setEnabled(enabled)
+        _uiState.update { it.copy(equalizerState = eqState) }
+    }
+
+    fun setEqualizerBandLevel(bandIndex: Int, levelMb: Int) {
+        val eqState = equalizerManager.setBandLevel(bandIndex, levelMb)
+        _uiState.update { it.copy(equalizerState = eqState) }
+    }
+
+    fun applyEqualizerPreset(presetIndex: Int) {
+        val eqState = equalizerManager.applyPreset(presetIndex)
+        _uiState.update { it.copy(equalizerState = eqState) }
+    }
+
+    fun setSleepTimerMinutes(minutes: Int) {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        if (minutes <= 0) {
+            _uiState.update { it.copy(sleepTimerRemainingMs = null) }
+            return
+        }
+        val targetEndMs = System.currentTimeMillis() + minutes * 60_000L
+        _uiState.update { it.copy(sleepTimerRemainingMs = minutes * 60_000L) }
+        sleepTimerJob = viewModelScope.launch {
+            while (isActive) {
+                val remaining = (targetEndMs - System.currentTimeMillis()).coerceAtLeast(0L)
+                _uiState.update { it.copy(sleepTimerRemainingMs = remaining) }
+                if (remaining <= 0L) {
+                    controller?.pause()
+                    _uiState.update { it.copy(sleepTimerRemainingMs = null) }
+                    break
+                }
+                delay(1_000L)
+            }
+        }
     }
 
     private fun loadUserLibrary() {
@@ -757,6 +833,23 @@ class PlayerViewModel(
                     )
                 }
 
+                val (cleanTitle, cleanArtist) = LyricsParser.cleanQueryMetadata(result.title, result.artist)
+                val currentHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+                val nextStats = ListeningStatsLogic.recordPlay(
+                    snapshot = _uiState.value.listeningStats,
+                    videoId = result.id,
+                    title = cleanTitle.ifBlank { result.title },
+                    artist = cleanArtist.ifBlank { result.artist },
+                    thumbnailUrl = result.thumbnail,
+                    durationMs = result.durationSec * 1000L,
+                    nowMs = now,
+                    isNightHour = VinylMilestoneLogic.isNightHour(currentHour),
+                )
+                _uiState.update { it.copy(listeningStats = nextStats) }
+                viewModelScope.launch {
+                    listeningStatsStore.save(nextStats)
+                }
+
                 playOnlineFromList(0)
             } catch (e: CancellationException) {
                 throw e
@@ -1156,8 +1249,10 @@ class PlayerViewModel(
         searchCatalogJob?.cancel()
         searchOnlineJob?.cancel()
         autoAdvanceJob?.cancel()
+        sleepTimerJob?.cancel()
         lyricsJob?.cancel()
         positionPollingJob?.cancel()
+        equalizerManager.release()
         MediaControlCallbackRegistry.clear()
         controller?.removeListener(playerListener)
         controllerFuture?.let(MediaController::releaseFuture)
@@ -1172,6 +1267,7 @@ class PlayerViewModel(
             youTubeMusicClient: YouTubeMusicClient,
             homeFeedCacheStore: HomeFeedCacheStore,
             userLibraryStore: UserLibraryStore,
+            listeningStatsStore: ListeningStatsStore,
             lyricsClient: LyricsClient,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
@@ -1182,6 +1278,7 @@ class PlayerViewModel(
                         youTubeMusicClient = youTubeMusicClient,
                         homeFeedCacheStore = homeFeedCacheStore,
                         userLibraryStore = userLibraryStore,
+                        listeningStatsStore = listeningStatsStore,
                         lyricsClient = lyricsClient,
                     ) as T
                 }

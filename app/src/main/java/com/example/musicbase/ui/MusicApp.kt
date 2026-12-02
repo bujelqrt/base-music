@@ -75,6 +75,13 @@ fun MusicApp(
                 onRemoveTrackFromPlaylist = viewModel::removeTrackFromPlaylist,
                 onTogglePlayPause = viewModel::togglePlayPause,
                 onSkipNext = viewModel::skipNext,
+                onClearHistory = viewModel::clearRecentHistory,
+                onClearStats = viewModel::clearListeningStats,
+                onRefreshEqualizer = viewModel::refreshEqualizer,
+                onSetEqualizerEnabled = viewModel::setEqualizerEnabled,
+                onSetEqualizerBandLevel = viewModel::setEqualizerBandLevel,
+                onApplyEqualizerPreset = viewModel::applyEqualizerPreset,
+                onSetSleepTimerMinutes = viewModel::setSleepTimerMinutes,
                 onOpenNowPlaying = { navController.navigate(Routes.NOW_PLAYING) },
                 onOpenSettings = { navController.navigate(Routes.SETTINGS) },
             )

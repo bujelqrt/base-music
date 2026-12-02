@@ -7,6 +7,7 @@
     <string name="nav_home">Beranda</string>
     <string name="nav_search">Cari</string>
     <string name="nav_library">Koleksi</string>
+    <string name="nav_you">Kamu</string>
 
     <string name="greeting_morning">Selamat pagi</string>
     <string name="greeting_afternoon">Selamat siang</string>
@@ -104,4 +105,53 @@
     <string name="lyrics_sync_label">Sinkron</string>
     <string name="search_song_type_prefix">Lagu</string>
     <string name="cd_insert_suggestion">Isi saran pencarian</string>
+
+    <string name="you_summary_plays">Diputar</string>
+    <string name="you_summary_time">Durasi</string>
+    <string name="you_summary_liked">Disukai</string>
+    <string name="you_top_artist_prefix">Artis favoritmu:</string>
+    <string name="you_summary_empty_hint">Putar lagu pertamamu untuk mulai mencatat ringkasan musik.</string>
+    <string name="you_menu_history">Riwayat</string>
+    <string name="you_menu_stats">Statistik dan recap</string>
+    <string name="you_menu_equalizer">Ekualiser</string>
+    <string name="you_menu_sleep_timer">Timer tidur</string>
+    <string name="you_menu_about">Tentang</string>
+    <string name="you_history_empty">Belum ada riwayat pemutaran lagu.</string>
+    <string name="you_clear_history">Hapus riwayat</string>
+    <string name="you_stats_top_tracks">Lagu paling sering diputar</string>
+    <string name="you_stats_top_artists">Artis teratas</string>
+    <string name="you_stats_empty">Belum ada statistik. Putar beberapa lagu dulu untuk melihat recap kamu.</string>
+    <string name="you_stats_reset">Reset statistik</string>
+    <string name="you_eq_active">Aktif</string>
+    <string name="you_eq_toggle">Aktifkan ekualiser</string>
+    <string name="you_eq_unavailable">Putar satu lagu terlebih dahulu agar mesin ekualiser aktif di perangkat ini.</string>
+    <string name="you_eq_presets">Preset</string>
+    <string name="you_sleep_timer_desc">Musik akan otomatis dijeda saat hitungan mundur habis.</string>
+    <string name="you_sleep_timer_off">Matikan timer</string>
+    <string name="you_about_version">Versi 0.1.0</string>
+    <string name="you_about_desc">Pemutar musik streaming Android dengan antarmuka Liquid Glass, lirik sinkron per kata, antrean pintar, dan ekualiser audio bawaan.</string>
+    <string name="action_close">Tutup</string>
+
+    <string name="vinyl_collection_title">Koleksi Piringan &amp; Lencana</string>
+    <string name="vinyl_tier_classic">Piringan Klasik</string>
+    <string name="vinyl_tier_bronze">Piringan Perunggu</string>
+    <string name="vinyl_tier_silver">Piringan Perak</string>
+    <string name="vinyl_tier_gold">Piringan Emas</string>
+    <string name="vinyl_tier_platinum">Piringan Platinum</string>
+    <string name="vinyl_status_spinning">Berputar</string>
+    <string name="vinyl_max_tier">Tingkat piringan tertinggi tercapai</string>
+    <string name="vinyl_tiers_section">Tingkatan Piringan</string>
+    <string name="vinyl_badges_section">Lencana Musik</string>
+    <string name="vinyl_badge_first_spin">Putar Pertama</string>
+    <string name="vinyl_badge_first_spin_desc">Putar 1 lagu pertamamu</string>
+    <string name="vinyl_badge_ten_tracks">10 Lagu</string>
+    <string name="vinyl_badge_ten_tracks_desc">Capai 10 kali pemutaran</string>
+    <string name="vinyl_badge_five_artists">5 Artis</string>
+    <string name="vinyl_badge_five_artists_desc">Dengarkan 5 artis berbeda</string>
+    <string name="vinyl_badge_one_hour">1 Jam</string>
+    <string name="vinyl_badge_one_hour_desc">Total 60 menit dengerin</string>
+    <string name="vinyl_badge_night_owl">Begadang</string>
+    <string name="vinyl_badge_night_owl_desc">Putar lagu lewat jam 22.00</string>
+    <string name="vinyl_badge_replay_fan">Putar Ulang</string>
+    <string name="vinyl_badge_replay_fan_desc">Ulang satu lagu minimal 5x</string>
 </resources>

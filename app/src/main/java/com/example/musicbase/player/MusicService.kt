@@ -73,6 +73,7 @@ class MusicService : MediaSessionService() {
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .build()
+        AudioSessionRegistry.setSessionId(exoPlayer.audioSessionId)
 
         // Keep Next & Previous always enabled on the media notification, lockscreen, and headset controls
         val sessionPlayer = object : ForwardingPlayer(exoPlayer) {
@@ -171,6 +172,7 @@ class MusicService : MediaSessionService() {
             release()
         }
         mediaSession = null
+        AudioSessionRegistry.setSessionId(0)
         artworkBitmapLoader?.shutdown()
         artworkBitmapLoader = null
         super.onDestroy()

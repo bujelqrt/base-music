@@ -129,6 +129,7 @@ private val NavDestinations = listOf(
     FloatingNavDestination(R.string.nav_home, R.drawable.ic_home),
     FloatingNavDestination(R.string.nav_search, R.drawable.ic_search),
     FloatingNavDestination(R.string.nav_library, R.drawable.ic_library_music),
+    FloatingNavDestination(R.string.nav_you, R.drawable.ic_person),
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -150,6 +151,13 @@ fun LibraryScreen(
     onRemoveTrackFromPlaylist: (playlistId: String, videoId: String) -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
+    onClearHistory: () -> Unit,
+    onClearStats: () -> Unit,
+    onRefreshEqualizer: () -> Unit,
+    onSetEqualizerEnabled: (Boolean) -> Unit,
+    onSetEqualizerBandLevel: (Int, Int) -> Unit,
+    onApplyEqualizerPreset: (Int) -> Unit,
+    onSetSleepTimerMinutes: (Int) -> Unit,
     onOpenNowPlaying: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
@@ -285,7 +293,7 @@ fun LibraryScreen(
                         baseBackgroundColor = backgroundColor,
                         bottomContentPadding = bottomScrollPadding,
                         onOpenHistory = {
-                            selectedNav = 2
+                            selectedNav = 3
                             isNavCollapsed = false
                         },
                         onOpenSettings = onOpenSettings,
@@ -328,7 +336,7 @@ fun LibraryScreen(
                         onCreatePlaylist = onCreatePlaylist,
                     )
 
-                    else -> KoleksiTabContent(
+                    2 -> KoleksiTabContent(
                         uiState = uiState,
                         bottomContentPadding = bottomScrollPadding,
                         onPlaySavedTrack = onPlaySavedTrack,
@@ -344,6 +352,22 @@ fun LibraryScreen(
                             onSearchCatalog(artistName)
                         },
                         onOpenCreateDialogExternal = { showCreatePlaylistDialog = true },
+                    )
+
+                    else -> KamuTabContent(
+                        uiState = uiState,
+                        ambientColor = ambientColor,
+                        baseBackgroundColor = backgroundColor,
+                        bottomContentPadding = bottomScrollPadding,
+                        onPlaySavedTrack = onPlaySavedTrack,
+                        onClearHistory = onClearHistory,
+                        onClearStats = onClearStats,
+                        onRefreshEqualizer = onRefreshEqualizer,
+                        onSetEqualizerEnabled = onSetEqualizerEnabled,
+                        onSetEqualizerBandLevel = onSetEqualizerBandLevel,
+                        onApplyEqualizerPreset = onApplyEqualizerPreset,
+                        onSetSleepTimerMinutes = onSetSleepTimerMinutes,
+                        onOpenSettings = onOpenSettings,
                     )
                 }
             }
