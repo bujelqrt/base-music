@@ -22,6 +22,9 @@ import com.example.musicbase.data.library.UserLibraryLogic
 import com.example.musicbase.data.library.UserLibrarySnapshot
 import com.example.musicbase.data.library.UserLibraryStore
 import com.example.musicbase.data.library.UserPlaylist
+import com.example.musicbase.data.lyrics.LyricsClient
+import com.example.musicbase.data.lyrics.TrackLyrics
+import com.example.musicbase.data.youtube.HomeFeedCacheStore
 import com.example.musicbase.data.youtube.YouTubeHomeSection
 import com.example.musicbase.data.youtube.YouTubeMusicClient
 import com.example.musicbase.data.youtube.YouTubeMusicParser
@@ -59,6 +62,8 @@ data class PlayerUiState(
     val isSearchingOnline: Boolean = false,
     val onlineErrorMessage: String? = null,
     val currentTrack: Track? = null,
+    val lyrics: TrackLyrics? = null,
+    val isLoadingLyrics: Boolean = false,
     val isPlaying: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
@@ -69,10 +74,17 @@ data class PlayerUiState(
 class PlayerViewModel(
     private val appContext: Context,
     private val youTubeMusicClient: YouTubeMusicClient,
+    private val homeFeedCacheStore: HomeFeedCacheStore,
     private val userLibraryStore: UserLibraryStore,
+    private val lyricsClient: LyricsClient,
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(PlayerUiState())
+    private var defaultHomeCache: List<YouTubeHomeSection> =
+        homeFeedCacheStore.loadCachedOrDefaultSync()
+
+    private val _uiState = MutableStateFlow(
+        PlayerUiState(homeSections = defaultHomeCache),
+    )
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
@@ -83,7 +95,9 @@ class PlayerViewModel(
     private var homeFeedJob: Job? = null
     private var searchCatalogJob: Job? = null
     private var searchOnlineJob: Job? = null
-    private var defaultHomeCache: List<YouTubeHomeSection> = emptyList()
+    private var lyricsJob: Job? = null
+    private var lastLyricsTrackId: Long? = null
+    private var hasRefreshedHomeFromNetwork: Boolean = false
     private val savedTrackById = HashMap<Long, SavedTrack>()
 
     private val playerListener = object : Player.Listener {
@@ -277,7 +291,7 @@ class PlayerViewModel(
 
     fun loadHomeFeed(forceRefresh: Boolean = false) {
         val current = _uiState.value
-        if (!forceRefresh && defaultHomeCache.isNotEmpty() && current.selectedMoodId == "all") {
+        if (!forceRefresh && hasRefreshedHomeFromNetwork && defaultHomeCache.isNotEmpty() && current.selectedMoodId == "all") {
             _uiState.update {
                 it.copy(
                     homeSections = defaultHomeCache,
@@ -289,32 +303,41 @@ class PlayerViewModel(
         }
         if (current.isLoadingHome && !forceRefresh) return
 
+        val showSpinner = current.homeSections.isEmpty()
         homeFeedJob?.cancel()
         homeFeedJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     selectedMoodId = "all",
-                    isLoadingHome = true,
+                    isLoadingHome = showSpinner,
                     homeErrorMessage = null,
                 )
             }
             try {
                 val sections = youTubeMusicClient.loadHomeSections()
                 defaultHomeCache = sections
-                _uiState.update {
-                    it.copy(
-                        homeSections = sections,
-                        isLoadingHome = false,
-                        homeErrorMessage = null,
-                    )
+                hasRefreshedHomeFromNetwork = true
+                homeFeedCacheStore.save(sections)
+                if (_uiState.value.selectedMoodId == "all") {
+                    _uiState.update {
+                        it.copy(
+                            homeSections = sections,
+                            isLoadingHome = false,
+                            homeErrorMessage = null,
+                        )
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                _uiState.update {
-                    it.copy(
+                _uiState.update { state ->
+                    state.copy(
                         isLoadingHome = false,
-                        homeErrorMessage = appContext.getString(R.string.home_error_load),
+                        homeErrorMessage = if (state.homeSections.isEmpty()) {
+                            appContext.getString(R.string.home_error_load)
+                        } else {
+                            null
+                        },
                     )
                 }
             }
@@ -322,18 +345,19 @@ class PlayerViewModel(
     }
 
     fun selectMood(moodId: String, moodTitle: String, query: String?) {
-        if (moodId == "all" || query == null) {
-            _uiState.update { it.copy(selectedMoodId = "all") }
-            if (defaultHomeCache.isNotEmpty()) {
-                _uiState.update {
-                    it.copy(
-                        homeSections = defaultHomeCache,
-                        isLoadingHome = false,
-                        homeErrorMessage = null,
-                    )
-                }
-            } else {
-                loadHomeFeed(forceRefresh = true)
+        val isToggleOff = moodId != "all" && _uiState.value.selectedMoodId == moodId
+        if (moodId == "all" || query == null || isToggleOff) {
+            homeFeedJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    selectedMoodId = "all",
+                    homeSections = defaultHomeCache,
+                    isLoadingHome = false,
+                    homeErrorMessage = null,
+                )
+            }
+            if (!hasRefreshedHomeFromNetwork) {
+                loadHomeFeed(forceRefresh = false)
             }
             return
         }
@@ -643,7 +667,43 @@ class PlayerViewModel(
         positionPollingJob = viewModelScope.launch {
             while (isActive) {
                 syncPositionOnly()
-                delay(if (isNowPlayingVisible) 500L else 1000L)
+                delay(if (isNowPlayingVisible) 160L else 1000L)
+            }
+        }
+    }
+
+    private fun fetchLyricsIfNeeded(track: Track?, durationMs: Long) {
+        if (track == null) {
+            lastLyricsTrackId = null
+            lyricsJob?.cancel()
+            _uiState.update { it.copy(lyrics = null, isLoadingLyrics = false) }
+            return
+        }
+        if (track.id == lastLyricsTrackId) return
+        lastLyricsTrackId = track.id
+
+        lyricsJob?.cancel()
+        lyricsJob = viewModelScope.launch {
+            _uiState.update { it.copy(lyrics = null, isLoadingLyrics = true) }
+            try {
+                val saved = savedTrackById[track.id]
+                val cacheKey = saved?.videoId ?: "${track.id}:${track.title}:${track.artist}"
+                val durationSec = (durationMs / 1000L).coerceAtLeast(saved?.durationSec ?: 0L)
+                val fetched = lyricsClient.fetchLyrics(
+                    cacheKey = cacheKey,
+                    rawTitle = track.title,
+                    rawArtist = track.artist,
+                    durationSec = durationSec,
+                )
+                if (lastLyricsTrackId == track.id) {
+                    _uiState.update { it.copy(lyrics = fetched, isLoadingLyrics = false) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (lastLyricsTrackId == track.id) {
+                    _uiState.update { it.copy(lyrics = null, isLoadingLyrics = false) }
+                }
             }
         }
     }
@@ -676,6 +736,7 @@ class PlayerViewModel(
                 repeatMode = mediaController.repeatMode,
             )
         }
+        fetchLyricsIfNeeded(currentTrack, duration)
     }
 
     private fun resolveTrack(mediaItem: MediaItem?): Track? {
@@ -714,6 +775,7 @@ class PlayerViewModel(
         homeFeedJob?.cancel()
         searchCatalogJob?.cancel()
         searchOnlineJob?.cancel()
+        lyricsJob?.cancel()
         positionPollingJob?.cancel()
         controller?.removeListener(playerListener)
         controllerFuture?.let(MediaController::releaseFuture)
@@ -726,7 +788,9 @@ class PlayerViewModel(
         fun provideFactory(
             appContext: Context,
             youTubeMusicClient: YouTubeMusicClient,
+            homeFeedCacheStore: HomeFeedCacheStore,
             userLibraryStore: UserLibraryStore,
+            lyricsClient: LyricsClient,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -734,7 +798,9 @@ class PlayerViewModel(
                     return PlayerViewModel(
                         appContext = appContext.applicationContext,
                         youTubeMusicClient = youTubeMusicClient,
+                        homeFeedCacheStore = homeFeedCacheStore,
                         userLibraryStore = userLibraryStore,
+                        lyricsClient = lyricsClient,
                     ) as T
                 }
                 throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")

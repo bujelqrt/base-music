@@ -12,13 +12,19 @@
     <string name="greeting_afternoon">Selamat siang</string>
     <string name="greeting_evening">Selamat sore</string>
     <string name="greeting_night">Selamat malam</string>
+    <string name="home_session_eyebrow">Nikmati sesi berdasarkan seleramu</string>
+    <string name="greeting_headline">Mulai mendengarkan</string>
+    <string name="home_speed_dial">Speed dial</string>
+    <string name="home_continue_listening">Lanjutkan mendengarkan</string>
+    <string name="cd_open_history">Buka riwayat putar</string>
 
-    <string name="home_search_hint">Cari lagu, artis, atau tautan YouTube</string>
     <string name="home_loading">Memuat rekomendasi musik…</string>
     <string name="home_error_load">Gagal memuat beranda musik. Periksa koneksi internet lalu coba lagi.</string>
-    <string name="home_section_recent">Baru diputar</string>
 
-    <string name="mood_all">Semua</string>
+    <string name="mood_relax">Relax</string>
+    <string name="mood_feel_good">Feel good</string>
+    <string name="mood_commute">Commute</string>
+    <string name="mood_energize">Energize</string>
     <string name="mood_pop_id">Pop Indonesia</string>
     <string name="mood_indie">Indie</string>
     <string name="mood_acoustic">Akustik</string>
@@ -89,4 +95,10 @@
     <string name="youtube_error_empty_input">Masukkan judul lagu atau tautan YouTube terlebih dahulu.</string>
     <string name="youtube_error_generic">Gagal memuat audio dari YouTube.</string>
     <string name="youtube_error_playback">Gagal memutar stream audio YouTube. Ketuk ulang lagu untuk memperbarui tautan.</string>
+
+    <string name="lyrics_preview_title">Pratinjau lirik</string>
+    <string name="lyrics_show_full">Tampilkan lirik</string>
+    <string name="lyrics_loading">Memuat lirik…</string>
+    <string name="lyrics_unavailable">Lirik belum tersedia untuk lagu ini.</string>
+    <string name="cd_close_lyrics">Tutup lirik layar penuh</string>
 </resources>

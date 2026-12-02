@@ -3,11 +3,15 @@ package com.example.musicbase
 import android.app.Application
 import android.content.Context
 import com.example.musicbase.data.library.UserLibraryStore
+import com.example.musicbase.data.lyrics.LyricsClient
+import com.example.musicbase.data.youtube.HomeFeedCacheStore
 import com.example.musicbase.data.youtube.YouTubeMusicClient
 
 class AppContainer(context: Context) {
     val youTubeMusicClient: YouTubeMusicClient = YouTubeMusicClient()
+    val homeFeedCacheStore: HomeFeedCacheStore = HomeFeedCacheStore(context.applicationContext)
     val userLibraryStore: UserLibraryStore = UserLibraryStore(context.applicationContext)
+    val lyricsClient: LyricsClient = LyricsClient()
 }
 
 class MusicBaseApplication : Application() {
