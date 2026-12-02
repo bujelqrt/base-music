@@ -729,7 +729,7 @@ class PlayerViewModel(
         positionPollingJob = viewModelScope.launch {
             while (isActive) {
                 syncPositionOnly()
-                delay(if (isNowPlayingVisible) 160L else 1000L)
+                delay(if (isNowPlayingVisible) 60L else 1000L)
             }
         }
     }
