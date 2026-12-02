@@ -1,0 +1,49 @@
+package com.example.musicbase.data.youtube
+
+data class YouTubeSession(
+    val visitorData: String,
+    val cookie: String,
+)
+
+data class RawAudioFormat(
+    val url: String,
+    val mimeType: String,
+    val audioBitrate: Int? = null,
+    val bitrate: Long? = null,
+    val contentLength: Long? = null,
+)
+
+data class YouTubeAudioStream(
+    val quality: String,
+    val ext: String,
+    val mime: String,
+    val size: String,
+    val url: String,
+    val bitrateKbps: Int,
+    val bytes: Long,
+)
+
+data class YouTubeTrackResult(
+    val type: String = "audio",
+    val source: String = "youtube-music",
+    val id: String,
+    val title: String,
+    val artist: String,
+    val channelId: String,
+    val duration: String,
+    val durationSec: Long,
+    val views: Long,
+    val published: String,
+    val category: String,
+    val thumbnail: String,
+    val permalink: String,
+    val searched: String? = null,
+    val audio: List<YouTubeAudioStream>,
+    val best: YouTubeAudioStream,
+    val elapsedMs: Long,
+)
+
+class YouTubeMusicException(
+    message: String,
+    cause: Throwable? = null,
+) : Exception(message, cause)

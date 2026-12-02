@@ -95,6 +95,8 @@ fun MusicApp(
                 onOpenAppSettings = { openAppSettings(context) },
                 onReloadTracks = viewModel::loadTracks,
                 onTrackClick = viewModel::playFromList,
+                onSearchOnline = viewModel::resolveAndPlayOnline,
+                onOnlineTrackClick = viewModel::playOnlineFromList,
                 onTogglePlayPause = viewModel::togglePlayPause,
                 onOpenNowPlaying = { navController.navigate(Routes.NOW_PLAYING) },
                 onOpenSettings = { navController.navigate(Routes.SETTINGS) },

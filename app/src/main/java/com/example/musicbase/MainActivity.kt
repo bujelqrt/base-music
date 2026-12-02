@@ -28,6 +28,7 @@ class MainActivity : ComponentActivity() {
                     factory = PlayerViewModel.provideFactory(
                         appContext = applicationContext,
                         musicRepository = app.container.musicRepository,
+                        youTubeMusicClient = app.container.youTubeMusicClient,
                     ),
                 )
                 MusicApp(viewModel = playerViewModel)

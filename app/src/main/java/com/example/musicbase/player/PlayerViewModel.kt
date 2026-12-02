@@ -10,13 +10,18 @@ import androidx.lifecycle.viewModelScope
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.example.musicbase.R
 import com.example.musicbase.data.MusicRepository
 import com.example.musicbase.data.Track
+import com.example.musicbase.data.youtube.YouTubeMusicClient
+import com.example.musicbase.data.youtube.YouTubeMusicParser
 import com.google.common.util.concurrent.ListenableFuture
+import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,6 +35,10 @@ data class PlayerUiState(
     val tracks: List<Track> = emptyList(),
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
+    val onlineTracks: List<Track> = emptyList(),
+    val onlineQualityByTrackId: Map<Long, String> = emptyMap(),
+    val isSearchingOnline: Boolean = false,
+    val onlineErrorMessage: String? = null,
     val currentTrack: Track? = null,
     val isPlaying: Boolean = false,
     val positionMs: Long = 0L,
@@ -41,6 +50,7 @@ data class PlayerUiState(
 class PlayerViewModel(
     private val appContext: Context,
     private val musicRepository: MusicRepository,
+    private val youTubeMusicClient: YouTubeMusicClient,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(PlayerUiState())
@@ -49,8 +59,10 @@ class PlayerViewModel(
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
     private var pendingPlayIndex: Int? = null
+    private var pendingPlayOnlineIndex: Int? = null
     private var isNowPlayingVisible: Boolean = false
     private var positionPollingJob: Job? = null
+    private var searchOnlineJob: Job? = null
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -82,6 +94,19 @@ class PlayerViewModel(
         ) {
             syncPositionOnly()
         }
+
+        override fun onPlayerError(error: PlaybackException) {
+            val activeId = _uiState.value.currentTrack?.id
+            if (activeId != null && activeId < 0L) {
+                _uiState.update {
+                    it.copy(
+                        isPlaying = false,
+                        onlineErrorMessage = appContext.getString(R.string.youtube_error_playback),
+                    )
+                }
+            }
+            updatePositionPolling()
+        }
     }
 
     init {
@@ -107,8 +132,13 @@ class PlayerViewModel(
                 syncFromController()
                 updatePositionPolling()
 
+                val queuedOnlineIndex = pendingPlayOnlineIndex
                 val queuedIndex = pendingPlayIndex
-                if (queuedIndex != null) {
+                if (queuedOnlineIndex != null) {
+                    pendingPlayOnlineIndex = null
+                    pendingPlayIndex = null
+                    playOnlineFromList(queuedOnlineIndex)
+                } else if (queuedIndex != null) {
                     pendingPlayIndex = null
                     playFromList(queuedIndex)
                 }
@@ -148,9 +178,93 @@ class PlayerViewModel(
         val mediaController = controller
         if (mediaController == null) {
             pendingPlayIndex = index
+            pendingPlayOnlineIndex = null
+            return
+        }
+        playTracks(mediaController, tracks, index)
+    }
+
+    fun resolveAndPlayOnline(queryOrUrl: String) {
+        val trimmed = queryOrUrl.trim()
+        if (trimmed.isEmpty()) {
+            _uiState.update {
+                it.copy(onlineErrorMessage = appContext.getString(R.string.youtube_error_empty_input))
+            }
             return
         }
 
+        searchOnlineJob?.cancel()
+        searchOnlineJob = viewModelScope.launch {
+            _uiState.update { it.copy(isSearchingOnline = true, onlineErrorMessage = null) }
+            try {
+                val result = youTubeMusicClient.resolve(trimmed)
+                val trackId = YouTubeMusicParser.toStableNegativeTrackId(result.id)
+                val track = Track(
+                    id = trackId,
+                    title = result.title,
+                    artist = result.artist,
+                    album = result.category,
+                    durationMs = result.durationSec * 1000L,
+                    uri = Uri.parse(result.best.url),
+                    artworkUri = Uri.parse(result.thumbnail),
+                )
+                val qualityBadge = buildString {
+                    append(result.best.quality)
+                    if (result.best.ext.isNotBlank()) {
+                        append(" ")
+                        append(result.best.ext.uppercase(Locale.US))
+                    }
+                    if (result.best.size.isNotBlank()) {
+                        append(" - ")
+                        append(result.best.size)
+                    }
+                }
+
+                _uiState.update { state ->
+                    val updatedList = buildList {
+                        add(track)
+                        state.onlineTracks.filterTo(this) { it.id != trackId }
+                    }
+                    state.copy(
+                        onlineTracks = updatedList,
+                        onlineQualityByTrackId = state.onlineQualityByTrackId + (trackId to qualityBadge),
+                        isSearchingOnline = false,
+                        onlineErrorMessage = null,
+                    )
+                }
+                playOnlineFromList(0)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isSearchingOnline = false,
+                        onlineErrorMessage = e.message?.takeIf { msg -> msg.isNotBlank() }
+                            ?: appContext.getString(R.string.youtube_error_generic),
+                    )
+                }
+            }
+        }
+    }
+
+    fun playOnlineFromList(index: Int) {
+        val tracks = _uiState.value.onlineTracks
+        if (index !in tracks.indices) return
+        val mediaController = controller
+        if (mediaController == null) {
+            pendingPlayOnlineIndex = index
+            pendingPlayIndex = null
+            return
+        }
+        _uiState.update { it.copy(onlineErrorMessage = null) }
+        playTracks(mediaController, tracks, index)
+    }
+
+    private fun playTracks(
+        mediaController: MediaController,
+        tracks: List<Track>,
+        index: Int,
+    ) {
         val mediaItems = tracks.map { track ->
             MediaItem.Builder()
                 .setMediaId(track.id.toString())
@@ -276,6 +390,7 @@ class PlayerViewModel(
         val id = mediaItem.mediaId.toLongOrNull()
         if (id != null) {
             _uiState.value.tracks.firstOrNull { it.id == id }?.let { return it }
+            _uiState.value.onlineTracks.firstOrNull { it.id == id }?.let { return it }
         }
         val metadata = mediaItem.mediaMetadata
         val title = metadata.title?.toString()?.takeIf { it.isNotBlank() }
@@ -304,6 +419,7 @@ class PlayerViewModel(
     }
 
     override fun onCleared() {
+        searchOnlineJob?.cancel()
         positionPollingJob?.cancel()
         controller?.removeListener(playerListener)
         controllerFuture?.let(MediaController::releaseFuture)
@@ -316,11 +432,16 @@ class PlayerViewModel(
         fun provideFactory(
             appContext: Context,
             musicRepository: MusicRepository,
+            youTubeMusicClient: YouTubeMusicClient,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 if (modelClass.isAssignableFrom(PlayerViewModel::class.java)) {
-                    return PlayerViewModel(appContext.applicationContext, musicRepository) as T
+                    return PlayerViewModel(
+                        appContext = appContext.applicationContext,
+                        musicRepository = musicRepository,
+                        youTubeMusicClient = youTubeMusicClient,
+                    ) as T
                 }
                 throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
             }

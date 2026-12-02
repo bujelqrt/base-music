@@ -34,4 +34,17 @@
     <string name="cd_repeat_all">Ulang semua lagu</string>
     <string name="cd_repeat_one">Ulang satu lagu</string>
     <string name="cd_mini_player">Buka layar Sedang Diputar</string>
+
+    <string name="tab_local">Lokal</string>
+    <string name="tab_youtube">YouTube</string>
+    <string name="youtube_input_label">Judul lagu atau tautan YouTube</string>
+    <string name="youtube_input_placeholder">Cari lagu atau tempel tautan / ID video</string>
+    <string name="youtube_action_play">Cari &amp; Putar</string>
+    <string name="youtube_loading">Mencari dan memuat stream audio…</string>
+    <string name="youtube_empty_title">Putar musik langsung dari YouTube</string>
+    <string name="youtube_empty_body">Ketik judul lagu, ID video, atau tempel tautan YouTube untuk memutar audio secara langsung.</string>
+    <string name="youtube_recent_header">Riwayat putar YouTube</string>
+    <string name="youtube_error_empty_input">Masukkan judul lagu atau tautan YouTube terlebih dahulu.</string>
+    <string name="youtube_error_generic">Gagal memuat audio dari YouTube.</string>
+    <string name="youtube_error_playback">Gagal memutar stream audio YouTube. Coba cari ulang untuk memperbarui tautan.</string>
 </resources>
