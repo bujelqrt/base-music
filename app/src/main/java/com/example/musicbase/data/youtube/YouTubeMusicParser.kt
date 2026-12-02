@@ -68,6 +68,20 @@ object YouTubeMusicParser {
         }
     }
 
+    fun parseDurationTextToSeconds(text: String): Long {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return 0L
+        val parts = trimmed.split(':', '.').map { it.trim() }
+        if (parts.size !in 2..3) return 0L
+        val numbers = parts.map { it.toLongOrNull() ?: return 0L }
+        if (numbers.any { it < 0L }) return 0L
+        return when (numbers.size) {
+            2 -> numbers[0] * 60L + numbers[1]
+            3 -> numbers[0] * 3600L + numbers[1] * 60L + numbers[2]
+            else -> 0L
+        }
+    }
+
     fun selectAudioStreams(rawFormats: List<RawAudioFormat>): List<YouTubeAudioStream> {
         return rawFormats
             .asSequence()

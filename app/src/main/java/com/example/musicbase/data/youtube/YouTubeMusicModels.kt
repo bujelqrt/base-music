@@ -5,6 +5,21 @@ data class YouTubeSession(
     val cookie: String,
 )
 
+data class YouTubeSearchItem(
+    val videoId: String,
+    val title: String,
+    val artist: String,
+    val durationText: String,
+    val durationSec: Long,
+    val thumbnailUrl: String,
+)
+
+data class YouTubeHomeSection(
+    val id: String,
+    val title: String,
+    val items: List<YouTubeSearchItem>,
+)
+
 data class RawAudioFormat(
     val url: String,
     val mimeType: String,

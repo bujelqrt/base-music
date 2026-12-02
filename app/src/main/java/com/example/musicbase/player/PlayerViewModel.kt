@@ -17,8 +17,10 @@ import androidx.media3.session.SessionToken
 import com.example.musicbase.R
 import com.example.musicbase.data.MusicRepository
 import com.example.musicbase.data.Track
+import com.example.musicbase.data.youtube.YouTubeHomeSection
 import com.example.musicbase.data.youtube.YouTubeMusicClient
 import com.example.musicbase.data.youtube.YouTubeMusicParser
+import com.example.musicbase.data.youtube.YouTubeSearchItem
 import com.google.common.util.concurrent.ListenableFuture
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
@@ -35,6 +37,14 @@ data class PlayerUiState(
     val tracks: List<Track> = emptyList(),
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
+    val homeSections: List<YouTubeHomeSection> = emptyList(),
+    val isLoadingHome: Boolean = false,
+    val homeErrorMessage: String? = null,
+    val selectedMoodId: String = "all",
+    val searchResults: List<YouTubeSearchItem> = emptyList(),
+    val isSearchingCatalog: Boolean = false,
+    val hasSearchedCatalog: Boolean = false,
+    val resolvingVideoId: String? = null,
     val onlineTracks: List<Track> = emptyList(),
     val onlineQualityByTrackId: Map<Long, String> = emptyMap(),
     val isSearchingOnline: Boolean = false,
@@ -62,7 +72,10 @@ class PlayerViewModel(
     private var pendingPlayOnlineIndex: Int? = null
     private var isNowPlayingVisible: Boolean = false
     private var positionPollingJob: Job? = null
+    private var homeFeedJob: Job? = null
+    private var searchCatalogJob: Job? = null
     private var searchOnlineJob: Job? = null
+    private var defaultHomeCache: List<YouTubeHomeSection> = emptyList()
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -147,6 +160,177 @@ class PlayerViewModel(
         )
     }
 
+    fun loadHomeFeed(forceRefresh: Boolean = false) {
+        val current = _uiState.value
+        if (!forceRefresh && defaultHomeCache.isNotEmpty() && current.selectedMoodId == "all") {
+            _uiState.update {
+                it.copy(
+                    homeSections = defaultHomeCache,
+                    isLoadingHome = false,
+                    homeErrorMessage = null,
+                )
+            }
+            return
+        }
+        if (current.isLoadingHome && !forceRefresh) return
+
+        homeFeedJob?.cancel()
+        homeFeedJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    selectedMoodId = "all",
+                    isLoadingHome = true,
+                    homeErrorMessage = null,
+                )
+            }
+            try {
+                val sections = youTubeMusicClient.loadHomeSections()
+                defaultHomeCache = sections
+                _uiState.update {
+                    it.copy(
+                        homeSections = sections,
+                        isLoadingHome = false,
+                        homeErrorMessage = null,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoadingHome = false,
+                        homeErrorMessage = appContext.getString(R.string.home_error_load),
+                    )
+                }
+            }
+        }
+    }
+
+    fun selectMood(moodId: String, moodTitle: String, query: String?) {
+        if (moodId == "all" || query == null) {
+            _uiState.update { it.copy(selectedMoodId = "all") }
+            if (defaultHomeCache.isNotEmpty()) {
+                _uiState.update {
+                    it.copy(
+                        homeSections = defaultHomeCache,
+                        isLoadingHome = false,
+                        homeErrorMessage = null,
+                    )
+                }
+            } else {
+                loadHomeFeed(forceRefresh = true)
+            }
+            return
+        }
+
+        homeFeedJob?.cancel()
+        homeFeedJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    selectedMoodId = moodId,
+                    isLoadingHome = true,
+                    homeErrorMessage = null,
+                )
+            }
+            try {
+                val items = youTubeMusicClient.searchTracks(
+                    query = query,
+                    limit = 14,
+                    shortSongsOnly = true,
+                )
+                val sections = if (items.isNotEmpty()) {
+                    listOf(YouTubeHomeSection(id = moodId, title = moodTitle, items = items))
+                } else {
+                    emptyList()
+                }
+                _uiState.update {
+                    it.copy(
+                        homeSections = sections,
+                        isLoadingHome = false,
+                        homeErrorMessage = if (sections.isEmpty()) {
+                            appContext.getString(R.string.search_empty_results)
+                        } else {
+                            null
+                        },
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoadingHome = false,
+                        homeErrorMessage = appContext.getString(R.string.home_error_load),
+                    )
+                }
+            }
+        }
+    }
+
+    fun searchCatalog(queryOrUrl: String) {
+        val trimmed = queryOrUrl.trim()
+        if (trimmed.isEmpty()) {
+            clearSearch()
+            return
+        }
+
+        if (YouTubeMusicParser.extractVideoId(trimmed) != null) {
+            resolveAndPlayOnline(trimmed)
+            return
+        }
+
+        searchCatalogJob?.cancel()
+        searchCatalogJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isSearchingCatalog = true,
+                    hasSearchedCatalog = true,
+                    onlineErrorMessage = null,
+                )
+            }
+            try {
+                val results = youTubeMusicClient.searchTracks(
+                    query = trimmed,
+                    limit = 15,
+                    shortSongsOnly = false,
+                )
+                _uiState.update {
+                    it.copy(
+                        searchResults = results,
+                        isSearchingCatalog = false,
+                        onlineErrorMessage = null,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isSearchingCatalog = false,
+                        onlineErrorMessage = e.message?.takeIf { msg -> msg.isNotBlank() }
+                            ?: appContext.getString(R.string.youtube_error_generic),
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearSearch() {
+        searchCatalogJob?.cancel()
+        _uiState.update {
+            it.copy(
+                searchResults = emptyList(),
+                isSearchingCatalog = false,
+                hasSearchedCatalog = false,
+                onlineErrorMessage = null,
+            )
+        }
+    }
+
+    fun playYouTubeItem(item: YouTubeSearchItem) {
+        resolveAndPlayOnline(queryOrUrl = item.videoId, targetVideoId = item.videoId)
+    }
+
     fun loadTracks() {
         if (_uiState.value.isLoading) return
         viewModelScope.launch {
@@ -184,7 +368,7 @@ class PlayerViewModel(
         playTracks(mediaController, tracks, index)
     }
 
-    fun resolveAndPlayOnline(queryOrUrl: String) {
+    fun resolveAndPlayOnline(queryOrUrl: String, targetVideoId: String? = null) {
         val trimmed = queryOrUrl.trim()
         if (trimmed.isEmpty()) {
             _uiState.update {
@@ -195,7 +379,13 @@ class PlayerViewModel(
 
         searchOnlineJob?.cancel()
         searchOnlineJob = viewModelScope.launch {
-            _uiState.update { it.copy(isSearchingOnline = true, onlineErrorMessage = null) }
+            _uiState.update {
+                it.copy(
+                    isSearchingOnline = true,
+                    resolvingVideoId = targetVideoId ?: YouTubeMusicParser.extractVideoId(trimmed),
+                    onlineErrorMessage = null,
+                )
+            }
             try {
                 val result = youTubeMusicClient.resolve(trimmed)
                 val trackId = YouTubeMusicParser.toStableNegativeTrackId(result.id)
@@ -229,6 +419,7 @@ class PlayerViewModel(
                         onlineTracks = updatedList,
                         onlineQualityByTrackId = state.onlineQualityByTrackId + (trackId to qualityBadge),
                         isSearchingOnline = false,
+                        resolvingVideoId = null,
                         onlineErrorMessage = null,
                     )
                 }
@@ -239,6 +430,7 @@ class PlayerViewModel(
                 _uiState.update {
                     it.copy(
                         isSearchingOnline = false,
+                        resolvingVideoId = null,
                         onlineErrorMessage = e.message?.takeIf { msg -> msg.isNotBlank() }
                             ?: appContext.getString(R.string.youtube_error_generic),
                     )
@@ -419,6 +611,8 @@ class PlayerViewModel(
     }
 
     override fun onCleared() {
+        homeFeedJob?.cancel()
+        searchCatalogJob?.cancel()
         searchOnlineJob?.cancel()
         positionPollingJob?.cancel()
         controller?.removeListener(playerListener)

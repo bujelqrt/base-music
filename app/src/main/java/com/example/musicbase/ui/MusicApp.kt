@@ -45,8 +45,7 @@ fun MusicApp(
     var hasAudioPermission by rememberSaveable {
         mutableStateOf(hasAudioReadPermission(context))
     }
-    var hasRequestedPermissions by rememberSaveable { mutableStateOf(false) }
-    var hasLoadedInitially by rememberSaveable { mutableStateOf(false) }
+    var hasLoadedLocalInitially by rememberSaveable { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
@@ -58,7 +57,6 @@ fun MusicApp(
         permissionLauncher.launch(requiredPermissions())
     }
 
-    // Re-check audio permission when returning from system App Settings.
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -70,15 +68,12 @@ fun MusicApp(
     }
 
     LaunchedEffect(Unit) {
-        if (!hasAudioPermission && !hasRequestedPermissions) {
-            hasRequestedPermissions = true
-            requestPermissions()
-        }
+        viewModel.loadHomeFeed()
     }
 
     LaunchedEffect(hasAudioPermission) {
-        if (hasAudioPermission && !hasLoadedInitially) {
-            hasLoadedInitially = true
+        if (hasAudioPermission && !hasLoadedLocalInitially) {
+            hasLoadedLocalInitially = true
             viewModel.loadTracks()
         }
     }
@@ -94,8 +89,12 @@ fun MusicApp(
                 onRequestPermissions = requestPermissions,
                 onOpenAppSettings = { openAppSettings(context) },
                 onReloadTracks = viewModel::loadTracks,
+                onRetryHome = { viewModel.loadHomeFeed(forceRefresh = true) },
+                onSelectMood = viewModel::selectMood,
                 onTrackClick = viewModel::playFromList,
-                onSearchOnline = viewModel::resolveAndPlayOnline,
+                onSearchCatalog = viewModel::searchCatalog,
+                onClearSearch = viewModel::clearSearch,
+                onYouTubeItemClick = viewModel::playYouTubeItem,
                 onOnlineTrackClick = viewModel::playOnlineFromList,
                 onTogglePlayPause = viewModel::togglePlayPause,
                 onOpenNowPlaying = { navController.navigate(Routes.NOW_PLAYING) },

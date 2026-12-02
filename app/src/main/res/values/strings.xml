@@ -4,6 +4,38 @@
     <string name="screen_now_playing">Sedang Diputar</string>
     <string name="screen_settings">Pengaturan</string>
 
+    <string name="nav_home">Beranda</string>
+    <string name="nav_search">Cari</string>
+    <string name="nav_library">Pustaka</string>
+
+    <string name="greeting_morning">Selamat pagi</string>
+    <string name="greeting_afternoon">Selamat siang</string>
+    <string name="greeting_evening">Selamat sore</string>
+    <string name="greeting_night">Selamat malam</string>
+
+    <string name="home_search_hint">Cari lagu, artis, atau tautan YouTube</string>
+    <string name="home_loading">Memuat rekomendasi musik…</string>
+    <string name="home_error_load">Gagal memuat beranda musik. Periksa koneksi internet lalu coba lagi.</string>
+    <string name="home_section_local">Musik di perangkat</string>
+    <string name="home_section_recent">Baru diputar</string>
+    <string name="home_see_all">Lihat semua</string>
+    <string name="home_local_banner_title">Tampilkan musik lokal di Beranda</string>
+    <string name="home_local_banner_body">Izinkan akses audio agar lagu yang tersimpan di HP juga muncul di sini.</string>
+
+    <string name="mood_all">Semua</string>
+    <string name="mood_pop_id">Pop Indonesia</string>
+    <string name="mood_indie">Indie</string>
+    <string name="mood_acoustic">Akustik</string>
+    <string name="mood_global">Hits Global</string>
+    <string name="mood_rock">Rock</string>
+    <string name="mood_lofi">Lo-Fi Fokus</string>
+
+    <string name="search_browse_title">Jelajahi suasana &amp; genre</string>
+    <string name="search_results_header">Hasil pencarian</string>
+    <string name="search_action_go">Cari</string>
+    <string name="search_empty_results">Tidak ada lagu yang cocok. Coba kata kunci lain.</string>
+    <string name="cd_clear_search">Hapus pencarian</string>
+
     <string name="loading_library">Memuat daftar musik…</string>
     <string name="empty_library_title">Belum ada lagu lokal</string>
     <string name="empty_library_body">Tambahkan file audio ke penyimpanan perangkat lalu ketuk Muat ulang.</string>
@@ -11,8 +43,8 @@
     <string name="action_retry">Coba lagi</string>
     <string name="error_load_library">Gagal membaca pustaka musik lokal.</string>
 
-    <string name="permission_title">Izin akses audio diperlukan</string>
-    <string name="permission_body">MusicBase membutuhkan izin membaca audio lokal untuk menampilkan dan memutar lagu di perangkat ini. Izin notifikasi pada Android 13 ke atas digunakan untuk kontrol pemutaran di notifikasi dan layar kunci.</string>
+    <string name="permission_title">Izin akses audio lokal</string>
+    <string name="permission_body">Berikan izin membaca audio lokal untuk menampilkan dan memutar lagu yang tersimpan di perangkat ini. Izin notifikasi pada Android 13 ke atas digunakan untuk kontrol pemutaran di layar kunci.</string>
     <string name="permission_grant">Berikan izin</string>
     <string name="permission_open_settings">Buka pengaturan aplikasi</string>
 
@@ -23,7 +55,7 @@
 
     <string name="cd_open_settings">Buka pengaturan</string>
     <string name="cd_navigate_back">Kembali</string>
-    <string name="cd_artwork_placeholder">Placeholder sampul lagu</string>
+    <string name="cd_artwork_placeholder">Sampul lagu</string>
     <string name="cd_play">Putar</string>
     <string name="cd_pause">Jeda</string>
     <string name="cd_previous">Lagu sebelumnya</string>
@@ -35,16 +67,11 @@
     <string name="cd_repeat_one">Ulang satu lagu</string>
     <string name="cd_mini_player">Buka layar Sedang Diputar</string>
 
-    <string name="tab_local">Lokal</string>
-    <string name="tab_youtube">YouTube</string>
-    <string name="youtube_input_label">Judul lagu atau tautan YouTube</string>
-    <string name="youtube_input_placeholder">Cari lagu atau tempel tautan / ID video</string>
-    <string name="youtube_action_play">Cari &amp; Putar</string>
-    <string name="youtube_loading">Mencari dan memuat stream audio…</string>
-    <string name="youtube_empty_title">Putar musik langsung dari YouTube</string>
-    <string name="youtube_empty_body">Ketik judul lagu, ID video, atau tempel tautan YouTube untuk memutar audio secara langsung.</string>
+    <string name="youtube_input_label">Cari lagu atau tempel tautan YouTube</string>
+    <string name="youtube_input_placeholder">Judul lagu, artis, atau URL YouTube</string>
+    <string name="youtube_loading">Memuat stream audio…</string>
     <string name="youtube_recent_header">Riwayat putar YouTube</string>
     <string name="youtube_error_empty_input">Masukkan judul lagu atau tautan YouTube terlebih dahulu.</string>
     <string name="youtube_error_generic">Gagal memuat audio dari YouTube.</string>
-    <string name="youtube_error_playback">Gagal memutar stream audio YouTube. Coba cari ulang untuk memperbarui tautan.</string>
+    <string name="youtube_error_playback">Gagal memutar stream audio YouTube. Ketuk ulang lagu untuk memperbarui tautan.</string>
 </resources>

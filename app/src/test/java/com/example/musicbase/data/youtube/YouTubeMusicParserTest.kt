@@ -125,6 +125,12 @@ class YouTubeMusicParserTest {
         assertEquals("0:09", YouTubeMusicParser.formatSecondsDuration(9L))
         assertEquals("3:05", YouTubeMusicParser.formatSecondsDuration(185L))
         assertEquals("1:05:09", YouTubeMusicParser.formatSecondsDuration(3_909L))
+
+        assertEquals(225L, YouTubeMusicParser.parseDurationTextToSeconds("3:45"))
+        assertEquals(3003L, YouTubeMusicParser.parseDurationTextToSeconds("50.03"))
+        assertEquals(3909L, YouTubeMusicParser.parseDurationTextToSeconds("1:05:09"))
+        assertEquals(0L, YouTubeMusicParser.parseDurationTextToSeconds("LIVE"))
+        assertEquals(0L, YouTubeMusicParser.parseDurationTextToSeconds(""))
     }
 
     @Test
