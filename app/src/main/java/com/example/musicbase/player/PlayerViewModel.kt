@@ -25,6 +25,12 @@ import com.example.musicbase.data.library.UserPlaylist
 import com.example.musicbase.data.lyrics.LyricsClient
 import com.example.musicbase.data.lyrics.LyricsParser
 import com.example.musicbase.data.lyrics.TrackLyrics
+import com.example.musicbase.data.offline.DownloadedTrack
+import com.example.musicbase.data.offline.OfflineDownloadStore
+import com.example.musicbase.data.settings.AudioPreferences
+import com.example.musicbase.data.settings.AudioQuality
+import com.example.musicbase.data.settings.AudioQualitySelector
+import com.example.musicbase.data.settings.AudioSettingsStore
 import com.example.musicbase.data.stats.ListeningStatsLogic
 import com.example.musicbase.data.stats.ListeningStatsSnapshot
 import com.example.musicbase.data.stats.ListeningStatsStore
@@ -76,6 +82,11 @@ data class PlayerUiState(
     val lyricsOffsetMs: Long = 0L,
     val listeningStats: ListeningStatsSnapshot = ListeningStatsSnapshot(),
     val equalizerState: EqualizerUiState = EqualizerUiState(),
+    val audioPreferences: AudioPreferences = AudioPreferences(),
+    val downloadedTracks: List<DownloadedTrack> = emptyList(),
+    val downloadingVideoId: String? = null,
+    val queueEntries: List<QueueEntry> = emptyList(),
+    val queueIndex: Int = -1,
     val sleepTimerRemainingMs: Long? = null,
     val isPlaying: Boolean = false,
     val positionMs: Long = 0L,
@@ -90,6 +101,8 @@ class PlayerViewModel(
     private val homeFeedCacheStore: HomeFeedCacheStore,
     private val userLibraryStore: UserLibraryStore,
     private val listeningStatsStore: ListeningStatsStore,
+    private val audioSettingsStore: AudioSettingsStore,
+    private val offlineDownloadStore: OfflineDownloadStore,
     private val lyricsClient: LyricsClient,
 ) : ViewModel() {
 
@@ -97,7 +110,10 @@ class PlayerViewModel(
         homeFeedCacheStore.loadCachedOrDefaultSync()
 
     private val _uiState = MutableStateFlow(
-        PlayerUiState(homeSections = defaultHomeCache),
+        PlayerUiState(
+            homeSections = defaultHomeCache,
+            audioPreferences = audioSettingsStore.load(),
+        ),
     )
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
 
@@ -111,6 +127,7 @@ class PlayerViewModel(
     private var searchCatalogJob: Job? = null
     private var searchOnlineJob: Job? = null
     private var autoAdvanceJob: Job? = null
+    private var downloadJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var lyricsJob: Job? = null
     private val equalizerManager = AudioEqualizerManager()
@@ -235,6 +252,175 @@ class PlayerViewModel(
         connectToService()
         loadUserLibrary()
         loadListeningStats()
+        loadDownloads()
+        equalizerManager.setNormalizeVolume(_uiState.value.audioPreferences.normalizeVolume)
+    }
+
+    private fun loadDownloads() {
+        viewModelScope.launch {
+            val loaded = offlineDownloadStore.loadAll()
+            _uiState.update { it.copy(downloadedTracks = loaded) }
+        }
+    }
+
+    fun setAudioQuality(quality: AudioQuality) {
+        val next = _uiState.value.audioPreferences.copy(quality = quality)
+        audioSettingsStore.save(next)
+        _uiState.update { it.copy(audioPreferences = next) }
+    }
+
+    fun setCrossfadeSeconds(seconds: Int) {
+        val clamped = seconds.coerceIn(0, 10)
+        val next = _uiState.value.audioPreferences.copy(crossfadeSeconds = clamped)
+        audioSettingsStore.save(next)
+        _uiState.update { it.copy(audioPreferences = next) }
+        if (clamped == 0) {
+            controller?.volume = 1f
+        }
+    }
+
+    fun setNormalizeVolume(enabled: Boolean) {
+        val next = _uiState.value.audioPreferences.copy(normalizeVolume = enabled)
+        audioSettingsStore.save(next)
+        _uiState.update { it.copy(audioPreferences = next) }
+        equalizerManager.setNormalizeVolume(enabled)
+    }
+
+    fun downloadCurrentTrack() {
+        val saved = _uiState.value.currentSavedTrack ?: return
+        if (_uiState.value.downloadingVideoId != null) return
+        if (_uiState.value.downloadedTracks.any { it.videoId == saved.videoId }) return
+
+        downloadJob?.cancel()
+        downloadJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    downloadingVideoId = saved.videoId,
+                    onlineErrorMessage = null,
+                )
+            }
+            try {
+                val trackId = YouTubeMusicParser.toStableNegativeTrackId(saved.videoId)
+                val cachedStreams = fallbackStreamsByTrackId[trackId].orEmpty()
+                val quality = _uiState.value.audioPreferences.quality
+                val targetStream = if (cachedStreams.isNotEmpty()) {
+                    AudioQualitySelector.orderStreamsForQuality(cachedStreams, quality).first()
+                } else {
+                    val resolved = youTubeMusicClient.resolve(saved.videoId)
+                    AudioQualitySelector.orderStreamsForQuality(resolved.audio, quality).first()
+                }
+
+                val (cleanTitle, cleanArtist) = LyricsParser.cleanQueryMetadata(saved.title, saved.artist)
+                val downloaded = offlineDownloadStore.downloadTrack(
+                    videoId = saved.videoId,
+                    title = cleanTitle.ifBlank { saved.title },
+                    artist = cleanArtist.ifBlank { saved.artist },
+                    durationSec = saved.durationSec,
+                    thumbnailUrl = saved.thumbnailUrl,
+                    streamUrl = targetStream.url,
+                    ext = targetStream.ext,
+                    expectedBytes = targetStream.bytes,
+                )
+                _uiState.update { state ->
+                    val updated = listOf(downloaded) + state.downloadedTracks.filter { it.videoId != downloaded.videoId }
+                    state.copy(
+                        downloadedTracks = updated,
+                        downloadingVideoId = null,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        downloadingVideoId = null,
+                        onlineErrorMessage = e.message?.takeIf { msg -> msg.isNotBlank() }
+                            ?: appContext.getString(R.string.download_error_generic),
+                    )
+                }
+            }
+        }
+    }
+
+    fun playDownloadedTrack(track: DownloadedTrack) {
+        val allDownloads = _uiState.value.downloadedTracks
+        val entries = allDownloads.map { dl ->
+            QueueEntry(
+                videoId = dl.videoId,
+                title = dl.title,
+                artist = dl.artist,
+                durationSec = dl.durationSec,
+                thumbnailUrl = dl.thumbnailUrl,
+            )
+        }
+        seedPlaybackQueue(entries, activeVideoId = track.videoId)
+        resolveAndPlayOnline(
+            queryOrUrl = track.videoId,
+            targetVideoId = track.videoId,
+            preserveQueue = true,
+        )
+    }
+
+    fun deleteDownloadedTrack(videoId: String) {
+        viewModelScope.launch {
+            val remaining = offlineDownloadStore.deleteTrack(videoId)
+            _uiState.update { it.copy(downloadedTracks = remaining) }
+        }
+    }
+
+    fun clearAllDownloads() {
+        viewModelScope.launch {
+            val empty = offlineDownloadStore.clearAll()
+            _uiState.update { it.copy(downloadedTracks = empty) }
+        }
+    }
+
+    fun playQueueIndex(index: Int) {
+        if (index !in playbackQueue.indices) return
+        queueIndex = index
+        visitedQueueIndices.add(index)
+        publishQueueState()
+        val target = playbackQueue[index]
+        resolveAndPlayOnline(
+            queryOrUrl = target.videoId,
+            targetVideoId = target.videoId,
+            preserveQueue = true,
+        )
+    }
+
+    fun removeFromQueue(index: Int) {
+        if (index !in playbackQueue.indices || index == queueIndex) return
+        val mutable = playbackQueue.toMutableList()
+        mutable.removeAt(index)
+        playbackQueue = mutable
+        if (index < queueIndex) {
+            queueIndex -= 1
+        }
+        publishQueueState()
+    }
+
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        if (fromIndex !in playbackQueue.indices || toIndex !in playbackQueue.indices || fromIndex == toIndex) return
+        val mutable = playbackQueue.toMutableList()
+        val moved = mutable.removeAt(fromIndex)
+        mutable.add(toIndex, moved)
+        playbackQueue = mutable
+        queueIndex = when {
+            queueIndex == fromIndex -> toIndex
+            fromIndex < queueIndex && toIndex >= queueIndex -> queueIndex - 1
+            fromIndex > queueIndex && toIndex <= queueIndex -> queueIndex + 1
+            else -> queueIndex
+        }
+        publishQueueState()
+    }
+
+    private fun publishQueueState() {
+        _uiState.update {
+            it.copy(
+                queueEntries = playbackQueue,
+                queueIndex = queueIndex,
+            )
+        }
     }
 
     private fun loadListeningStats() {
@@ -764,9 +950,89 @@ class PlayerViewModel(
                 )
             }
             try {
-                val result = youTubeMusicClient.resolve(trimmed)
-                val trackId = YouTubeMusicParser.toStableNegativeTrackId(result.id)
                 val now = System.currentTimeMillis()
+                val directVideoId = targetVideoId ?: YouTubeMusicParser.extractVideoId(trimmed)
+                val localAudioFile = directVideoId?.let { offlineDownloadStore.getLocalAudioFile(it) }
+                val downloadedMeta = directVideoId?.let { vid ->
+                    _uiState.value.downloadedTracks.firstOrNull { it.videoId == vid }
+                }
+
+                if (directVideoId != null && localAudioFile != null && downloadedMeta != null) {
+                    val trackId = YouTubeMusicParser.toStableNegativeTrackId(directVideoId)
+                    val savedTrack = SavedTrack(
+                        videoId = directVideoId,
+                        title = downloadedMeta.title,
+                        artist = downloadedMeta.artist,
+                        durationSec = downloadedMeta.durationSec,
+                        thumbnailUrl = downloadedMeta.thumbnailUrl,
+                        addedAtMs = now,
+                    )
+                    savedTrackById[trackId] = savedTrack
+                    fallbackStreamsByTrackId.remove(trackId)
+                    streamAttemptByTrackId[trackId] = 0
+                    playedVideoIds.add(directVideoId)
+
+                    if (!preserveQueue || playbackQueue.isEmpty()) {
+                        val entries = _uiState.value.downloadedTracks.map { dl ->
+                            QueueEntry(dl.videoId, dl.title, dl.artist, dl.durationSec, dl.thumbnailUrl)
+                        }
+                        seedPlaybackQueue(entries, activeVideoId = directVideoId)
+                    }
+
+                    val localArtwork = offlineDownloadStore.getLocalArtworkUri(directVideoId)
+                        ?: Uri.parse(downloadedMeta.thumbnailUrl)
+                    val track = Track(
+                        id = trackId,
+                        title = downloadedMeta.title,
+                        artist = downloadedMeta.artist,
+                        album = "Offline",
+                        durationMs = downloadedMeta.durationSec * 1000L,
+                        uri = Uri.fromFile(localAudioFile),
+                        artworkUri = localArtwork,
+                    )
+                    _uiState.update { state ->
+                        val updatedList = buildList {
+                            add(track)
+                            state.onlineTracks.filterTo(this) { it.id != trackId }
+                        }
+                        state.copy(
+                            onlineTracks = updatedList,
+                            currentSavedTrack = savedTrack,
+                            isCurrentTrackLiked = state.likedTracks.any { it.videoId == savedTrack.videoId },
+                            isSearchingOnline = false,
+                            resolvingVideoId = null,
+                            onlineErrorMessage = null,
+                        )
+                    }
+                    persistLibrary { snapshot ->
+                        snapshot.copy(
+                            recentTracks = UserLibraryLogic.recordRecent(snapshot.recentTracks, savedTrack, now),
+                        )
+                    }
+                    val currentHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+                    val nextStats = ListeningStatsLogic.recordPlay(
+                        snapshot = _uiState.value.listeningStats,
+                        videoId = directVideoId,
+                        title = downloadedMeta.title,
+                        artist = downloadedMeta.artist,
+                        thumbnailUrl = downloadedMeta.thumbnailUrl,
+                        durationMs = downloadedMeta.durationSec * 1000L,
+                        nowMs = now,
+                        isNightHour = VinylMilestoneLogic.isNightHour(currentHour),
+                    )
+                    _uiState.update { it.copy(listeningStats = nextStats) }
+                    viewModelScope.launch { listeningStatsStore.save(nextStats) }
+                    playOnlineFromList(0)
+                    return@launch
+                }
+
+                val result = youTubeMusicClient.resolve(trimmed)
+                val orderedStreams = AudioQualitySelector.orderStreamsForQuality(
+                    streams = result.audio,
+                    quality = _uiState.value.audioPreferences.quality,
+                )
+                val chosenStream = orderedStreams.firstOrNull() ?: result.best
+                val trackId = YouTubeMusicParser.toStableNegativeTrackId(result.id)
                 val savedTrack = SavedTrack(
                     videoId = result.id,
                     title = result.title,
@@ -776,7 +1042,7 @@ class PlayerViewModel(
                     addedAtMs = now,
                 )
                 savedTrackById[trackId] = savedTrack
-                fallbackStreamsByTrackId[trackId] = result.audio
+                fallbackStreamsByTrackId[trackId] = orderedStreams
                 streamAttemptByTrackId[trackId] = 0
                 playedVideoIds.add(result.id)
 
@@ -796,18 +1062,18 @@ class PlayerViewModel(
                     artist = result.artist,
                     album = result.category,
                     durationMs = result.durationSec * 1000L,
-                    uri = Uri.parse(result.best.url),
+                    uri = Uri.parse(chosenStream.url),
                     artworkUri = Uri.parse(result.thumbnail),
                 )
                 val qualityBadge = buildString {
-                    append(result.best.quality)
-                    if (result.best.ext.isNotBlank()) {
+                    append(chosenStream.quality)
+                    if (chosenStream.ext.isNotBlank()) {
                         append(" ")
-                        append(result.best.ext.uppercase(Locale.US))
+                        append(chosenStream.ext.uppercase(Locale.US))
                     }
-                    if (result.best.size.isNotBlank()) {
+                    if (chosenStream.size.isNotBlank()) {
                         append(" - ")
-                        append(result.best.size)
+                        append(chosenStream.size)
                     }
                 }
 
@@ -875,6 +1141,7 @@ class PlayerViewModel(
         if (queueIndex in deduped.indices) {
             visitedQueueIndices.add(queueIndex)
         }
+        publishQueueState()
     }
 
     private fun advanceToNextTrack() {
@@ -888,6 +1155,7 @@ class PlayerViewModel(
         if (nextIdx != null && nextIdx in playbackQueue.indices) {
             queueIndex = nextIdx
             visitedQueueIndices.add(nextIdx)
+            publishQueueState()
             val nextEntry = playbackQueue[nextIdx]
             resolveAndPlayOnline(
                 queryOrUrl = nextEntry.videoId,
@@ -941,6 +1209,7 @@ class PlayerViewModel(
                 playbackQueue = playbackQueue + dedupedFresh
                 queueIndex = startIdx
                 visitedQueueIndices.add(startIdx)
+                publishQueueState()
                 val nextEntry = playbackQueue[startIdx]
                 resolveAndPlayOnline(
                     queryOrUrl = nextEntry.videoId,
@@ -1027,6 +1296,7 @@ class PlayerViewModel(
         mediaController.setMediaItems(listOf(mediaItem), 0, 0L)
         mediaController.prepare()
         mediaController.play()
+        equalizerManager.setNormalizeVolume(_uiState.value.audioPreferences.normalizeVolume)
         syncFromController()
         updatePositionPolling()
     }
@@ -1077,6 +1347,7 @@ class PlayerViewModel(
         if (prevIdx != null && prevIdx in playbackQueue.indices) {
             queueIndex = prevIdx
             visitedQueueIndices.add(prevIdx)
+            publishQueueState()
             val prevEntry = playbackQueue[prevIdx]
             resolveAndPlayOnline(
                 queryOrUrl = prevEntry.videoId,
@@ -1182,6 +1453,16 @@ class PlayerViewModel(
         val mediaController = controller ?: return
         val position = mediaController.currentPosition.coerceAtLeast(0L)
         val duration = resolveDuration(mediaController, _uiState.value.currentTrack)
+        val crossfadeSec = _uiState.value.audioPreferences.crossfadeSeconds
+        if (crossfadeSec > 0 && duration > 0L) {
+            mediaController.volume = AudioQualitySelector.computeCrossfadeVolume(
+                positionMs = position,
+                durationMs = duration,
+                crossfadeSeconds = crossfadeSec,
+            )
+        } else if (mediaController.volume < 0.99f) {
+            mediaController.volume = 1f
+        }
         _uiState.update { it.copy(positionMs = position, durationMs = duration) }
     }
 
@@ -1249,6 +1530,7 @@ class PlayerViewModel(
         searchCatalogJob?.cancel()
         searchOnlineJob?.cancel()
         autoAdvanceJob?.cancel()
+        downloadJob?.cancel()
         sleepTimerJob?.cancel()
         lyricsJob?.cancel()
         positionPollingJob?.cancel()
@@ -1268,6 +1550,8 @@ class PlayerViewModel(
             homeFeedCacheStore: HomeFeedCacheStore,
             userLibraryStore: UserLibraryStore,
             listeningStatsStore: ListeningStatsStore,
+            audioSettingsStore: AudioSettingsStore,
+            offlineDownloadStore: OfflineDownloadStore,
             lyricsClient: LyricsClient,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
@@ -1279,6 +1563,8 @@ class PlayerViewModel(
                         homeFeedCacheStore = homeFeedCacheStore,
                         userLibraryStore = userLibraryStore,
                         listeningStatsStore = listeningStatsStore,
+                        audioSettingsStore = audioSettingsStore,
+                        offlineDownloadStore = offlineDownloadStore,
                         lyricsClient = lyricsClient,
                     ) as T
                 }

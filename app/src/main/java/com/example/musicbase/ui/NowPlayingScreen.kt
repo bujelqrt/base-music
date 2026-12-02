@@ -1,5 +1,6 @@
 package com.example.musicbase.ui
 
+import android.net.Uri
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
@@ -12,6 +13,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -37,8 +39,10 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -46,13 +50,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -66,7 +73,9 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -91,8 +100,10 @@ import com.example.musicbase.data.lyrics.LyricsLine
 import com.example.musicbase.data.lyrics.LyricsParser
 import com.example.musicbase.data.lyrics.TrackLyrics
 import com.example.musicbase.player.PlayerUiState
+import com.example.musicbase.player.QueueEntry
 import com.example.musicbase.player.formatDuration
 import java.util.Locale
+import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -105,8 +116,12 @@ fun NowPlayingScreen(
     onVisibilityChanged: (Boolean) -> Unit,
     onNavigateBack: () -> Unit,
     onToggleLike: () -> Unit,
+    onDownloadCurrentTrack: () -> Unit,
     onAddCurrentTrackToPlaylist: (String) -> Unit,
     onCreatePlaylist: (String) -> Unit,
+    onPlayQueueIndex: (Int) -> Unit,
+    onRemoveFromQueue: (Int) -> Unit,
+    onMoveQueueItem: (Int, Int) -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
@@ -119,6 +134,24 @@ fun NowPlayingScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     var showAddToPlaylist by rememberSaveable { mutableStateOf(false) }
     var showFullLyrics by rememberSaveable { mutableStateOf(false) }
+    var showQueueSheet by rememberSaveable { mutableStateOf(false) }
+
+    if (showQueueSheet) {
+        UpNextQueueDialog(
+            entries = uiState.queueEntries,
+            activeIndex = uiState.queueIndex,
+            onPlayIndex = { idx ->
+                onPlayQueueIndex(idx)
+                showQueueSheet = false
+            },
+            onRemoveIndex = onRemoveFromQueue,
+            onMoveUp = { idx ->
+                val target = (idx - 1).coerceAtLeast(uiState.queueIndex + 1)
+                if (target != idx) onMoveQueueItem(idx, target)
+            },
+            onDismiss = { showQueueSheet = false },
+        )
+    }
 
     if (showAddToPlaylist && uiState.currentSavedTrack != null) {
         AddToPlaylistDialog(
@@ -525,7 +558,7 @@ fun NowPlayingScreen(
                     )
                 }
 
-                // Vertical minimal right-edge utility rail (matches lyrics-ref.mp4)
+                // Vertical minimal right-edge utility rail (Like, Download, Playlist, Queue, Lyrics)
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -533,6 +566,11 @@ fun NowPlayingScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
+                    val activeVideoId = uiState.currentSavedTrack?.videoId
+                    val isDownloaded = activeVideoId != null &&
+                        uiState.downloadedTracks.any { it.videoId == activeVideoId }
+                    val isDownloading = activeVideoId != null && uiState.downloadingVideoId == activeVideoId
+
                     if (uiState.currentSavedTrack != null) {
                         IconButton(
                             onClick = onToggleLike,
@@ -562,12 +600,52 @@ fun NowPlayingScreen(
                             )
                         }
                         IconButton(
+                            onClick = { if (!isDownloaded && !isDownloading) onDownloadCurrentTrack() },
+                            modifier = Modifier.size(40.dp),
+                        ) {
+                            if (isDownloading) {
+                                CircularProgressIndicator(
+                                    color = MaterialTheme.colorScheme.primary,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            } else {
+                                Icon(
+                                    painter = painterResource(
+                                        if (isDownloaded) R.drawable.ic_download_done else R.drawable.ic_download,
+                                    ),
+                                    contentDescription = stringResource(
+                                        if (isDownloaded) R.string.cd_downloaded_track else R.string.cd_download_track,
+                                    ),
+                                    tint = if (isDownloaded) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        Color.White.copy(alpha = 0.78f)
+                                    },
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                        IconButton(
                             onClick = { showAddToPlaylist = true },
                             modifier = Modifier.size(40.dp),
                         ) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_playlist_add),
                                 contentDescription = stringResource(R.string.cd_add_to_playlist),
+                                tint = Color.White.copy(alpha = 0.78f),
+                                modifier = Modifier.size(21.dp),
+                            )
+                        }
+                    }
+                    if (uiState.queueEntries.isNotEmpty()) {
+                        IconButton(
+                            onClick = { showQueueSheet = true },
+                            modifier = Modifier.size(40.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_queue_music),
+                                contentDescription = stringResource(R.string.cd_open_queue),
                                 tint = Color.White.copy(alpha = 0.78f),
                                 modifier = Modifier.size(21.dp),
                             )
@@ -1029,9 +1107,14 @@ private fun FullScreenLyricsDialog(
     onDismiss: () -> Unit,
 ) {
     val listState = rememberLazyListState()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var isShareMode by rememberSaveable { mutableStateOf(false) }
+    var isRenderingShare by remember { mutableStateOf(false) }
+    val selectedLineIndices = remember { mutableStateListOf<Int>() }
 
     LaunchedEffect(activeLineIndex) {
-        if (lyrics.isSynced && activeLineIndex in lyrics.lines.indices) {
+        if (!isShareMode && lyrics.isSynced && activeLineIndex in lyrics.lines.indices) {
             listState.animateScrollToItem(
                 index = (activeLineIndex - 2).coerceAtLeast(0),
             )
@@ -1077,6 +1160,23 @@ private fun FullScreenLyricsDialog(
                     )
                 }
                 IconButton(
+                    onClick = {
+                        isShareMode = !isShareMode
+                        selectedLineIndices.clear()
+                        if (isShareMode && activeLineIndex in lyrics.lines.indices) {
+                            selectedLineIndices.add(activeLineIndex)
+                        }
+                    },
+                    modifier = Modifier.size(44.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_share),
+                        contentDescription = stringResource(R.string.cd_share_lyrics),
+                        tint = if (isShareMode) MaterialTheme.colorScheme.primary else Color.White,
+                        modifier = Modifier.size(21.dp),
+                    )
+                }
+                IconButton(
                     onClick = onDismiss,
                     modifier = Modifier.size(44.dp),
                 ) {
@@ -1086,6 +1186,16 @@ private fun FullScreenLyricsDialog(
                         tint = Color.White,
                     )
                 }
+            }
+
+            if (isShareMode) {
+                Text(
+                    text = "${stringResource(R.string.lyrics_share_hint)} (${selectedLineIndices.size}/4)",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color.White.copy(alpha = 0.85f),
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+                )
             }
 
             if (lyrics.isSynced) {
@@ -1157,28 +1267,43 @@ private fun FullScreenLyricsDialog(
                 ) { index, line ->
                     val isCurrent = lyrics.isSynced && index == activeLineIndex
                     val isPassed = lyrics.isSynced && activeLineIndex >= 0 && index < activeLineIndex
+                    val isSelectedForShare = isShareMode && index in selectedLineIndices
                     val color = when {
+                        isShareMode -> if (isSelectedForShare) Color.White else Color.White.copy(alpha = 0.50f)
                         isCurrent -> Color.White
                         isPassed -> Color.White.copy(alpha = 0.36f)
                         else -> Color.White.copy(alpha = 0.65f)
                     }
-                    val rowMod = if (lyrics.isSynced && line.timeMs >= 0L) {
-                        Modifier
+                    val rowMod = when {
+                        isShareMode -> Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(
+                                if (isSelectedForShare) Color.White.copy(alpha = 0.16f) else Color.Transparent,
+                            )
+                            .clickable {
+                                if (index in selectedLineIndices) {
+                                    selectedLineIndices.remove(index)
+                                } else if (selectedLineIndices.size < 4) {
+                                    selectedLineIndices.add(index)
+                                }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                        lyrics.isSynced && line.timeMs >= 0L -> Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
                             .clickable {
                                 onSeekTo((line.timeMs - lyricsOffsetMs).coerceIn(0L, durationMs))
                             }
                             .padding(vertical = 2.dp)
-                    } else {
-                        Modifier.fillMaxWidth()
+                        else -> Modifier.fillMaxWidth()
                     }
 
                     Text(
                         text = line.text,
-                        fontSize = if (isCurrent) 24.sp else 20.sp,
-                        lineHeight = if (isCurrent) 32.sp else 27.sp,
-                        fontWeight = if (isCurrent) FontWeight.ExtraBold else FontWeight.Bold,
+                        fontSize = if (isCurrent || isSelectedForShare) 24.sp else 20.sp,
+                        lineHeight = if (isCurrent || isSelectedForShare) 32.sp else 27.sp,
+                        fontWeight = if (isCurrent || isSelectedForShare) FontWeight.ExtraBold else FontWeight.Bold,
                         color = color,
                         modifier = rowMod,
                     )
@@ -1219,24 +1344,260 @@ private fun FullScreenLyricsDialog(
                     )
                 }
                 Spacer(modifier = Modifier.height(6.dp))
-                FilledIconButton(
-                    onClick = onTogglePlayPause,
-                    modifier = Modifier.size(52.dp),
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = Color.White.copy(alpha = 0.16f),
-                        contentColor = Color.White,
-                    ),
-                ) {
+                if (isShareMode) {
+                    Button(
+                        onClick = {
+                            val chosen = selectedLineIndices
+                                .sorted()
+                                .mapNotNull { lyrics.lines.getOrNull(it)?.text }
+                            if (chosen.isNotEmpty() && !isRenderingShare) {
+                                isRenderingShare = true
+                                scope.launch {
+                                    LyricsCardSharer.shareLyricsCard(
+                                        context = context,
+                                        title = displayTitle,
+                                        artist = track.artist,
+                                        artworkUri = track.artworkUri,
+                                        selectedLines = chosen,
+                                        dominantArgb = dominantColor.toArgb(),
+                                        deepArgb = deepColor.toArgb(),
+                                    )
+                                    isRenderingShare = false
+                                    isShareMode = false
+                                    selectedLineIndices.clear()
+                                }
+                            }
+                        },
+                        enabled = selectedLineIndices.isNotEmpty() && !isRenderingShare,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = if (isRenderingShare) {
+                                stringResource(R.string.lyrics_share_rendering)
+                            } else {
+                                stringResource(R.string.lyrics_share_action)
+                            },
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                } else {
+                    FilledIconButton(
+                        onClick = onTogglePlayPause,
+                        modifier = Modifier.size(52.dp),
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = Color.White.copy(alpha = 0.16f),
+                            contentColor = Color.White,
+                        ),
+                    ) {
+                        Icon(
+                            painter = painterResource(
+                                if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play,
+                            ),
+                            contentDescription = stringResource(
+                                if (isPlaying) R.string.cd_pause else R.string.cd_play,
+                            ),
+                            modifier = Modifier.size(26.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UpNextQueueDialog(
+    entries: List<QueueEntry>,
+    activeIndex: Int,
+    onPlayIndex: (Int) -> Unit,
+    onRemoveIndex: (Int) -> Unit,
+    onMoveUp: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.76f)
+                .padding(horizontal = 16.dp)
+                .clip(RoundedCornerShape(26.dp))
+                .background(Color(0xFF13161E))
+                .border(0.8.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(26.dp))
+                .padding(top = 18.dp, bottom = 12.dp)
+                .navigationBarsPadding(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.queue_title),
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = onDismiss, modifier = Modifier.size(40.dp)) {
                     Icon(
-                        painter = painterResource(
-                            if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play,
-                        ),
-                        contentDescription = stringResource(
-                            if (isPlaying) R.string.cd_pause else R.string.cd_play,
-                        ),
-                        modifier = Modifier.size(26.dp),
+                        painter = painterResource(R.drawable.ic_close),
+                        contentDescription = stringResource(R.string.action_close),
+                        tint = Color.White,
                     )
                 }
+            }
+
+            if (entries.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = stringResource(R.string.queue_empty),
+                        color = Color.White.copy(alpha = 0.56f),
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    if (activeIndex in entries.indices) {
+                        val active = entries[activeIndex]
+                        item(key = "q_now_hdr") {
+                            Text(
+                                text = stringResource(R.string.queue_now_playing),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White.copy(alpha = 0.55f),
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                            )
+                        }
+                        item(key = "q_now_${active.videoId}") {
+                            QueueEntryRow(
+                                entry = active,
+                                isActive = true,
+                                canMoveUp = false,
+                                onClick = { onPlayIndex(activeIndex) },
+                                onMoveUp = {},
+                                onRemove = null,
+                            )
+                        }
+                    }
+
+                    val upcomingIndices = entries.indices.filter { it > activeIndex }
+                    if (upcomingIndices.isNotEmpty()) {
+                        item(key = "q_next_hdr") {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = stringResource(R.string.queue_up_next),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White.copy(alpha = 0.55f),
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                            )
+                        }
+                        itemsIndexed(
+                            items = upcomingIndices,
+                            key = { _, idx -> "q_item_${idx}_${entries[idx].videoId}" },
+                        ) { pos, queueIdx ->
+                            val item = entries[queueIdx]
+                            QueueEntryRow(
+                                entry = item,
+                                isActive = false,
+                                canMoveUp = pos > 0,
+                                onClick = { onPlayIndex(queueIdx) },
+                                onMoveUp = { onMoveUp(queueIdx) },
+                                onRemove = { onRemoveIndex(queueIdx) },
+                            )
+                            if (pos < upcomingIndices.lastIndex) {
+                                HorizontalDivider(
+                                    color = Color.White.copy(alpha = 0.06f),
+                                    modifier = Modifier.padding(horizontal = 8.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QueueEntryRow(
+    entry: QueueEntry,
+    isActive: Boolean,
+    canMoveUp: Boolean,
+    onClick: () -> Unit,
+    onMoveUp: () -> Unit,
+    onRemove: (() -> Unit)?,
+) {
+    val cleanTitle = remember(entry.title, entry.artist) {
+        val (c, _) = LyricsParser.cleanQueryMetadata(entry.title, entry.artist)
+        c.ifBlank { entry.title }
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (isActive) Color.White.copy(alpha = 0.08f) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ArtworkImage(
+            uri = entry.thumbnailUrl.takeIf { it.isNotBlank() }?.let(Uri::parse),
+            contentDescription = cleanTitle,
+            cornerRadius = 8.dp,
+            placeholderIconSize = 18.dp,
+            modifier = Modifier.size(44.dp),
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = cleanTitle,
+                fontSize = 14.sp,
+                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                color = if (isActive) MaterialTheme.colorScheme.primary else Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = entry.artist,
+                fontSize = 12.sp,
+                color = Color.White.copy(alpha = 0.58f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (canMoveUp) {
+            TextButton(onClick = onMoveUp) {
+                Text(
+                    text = "\u2191",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White.copy(alpha = 0.72f),
+                )
+            }
+        }
+        if (onRemove != null) {
+            IconButton(onClick = onRemove, modifier = Modifier.size(34.dp)) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_close),
+                    contentDescription = stringResource(R.string.cd_remove_queue),
+                    tint = Color.White.copy(alpha = 0.50f),
+                    modifier = Modifier.size(16.dp),
+                )
             }
         }
     }

@@ -1,6 +1,7 @@
 package com.example.musicbase.player
 
 import android.media.audiofx.Equalizer
+import android.media.audiofx.LoudnessEnhancer
 import java.util.concurrent.atomic.AtomicInteger
 
 data class EqualizerBandState(
@@ -36,8 +37,10 @@ object AudioSessionRegistry {
 class AudioEqualizerManager {
 
     private var equalizer: Equalizer? = null
+    private var loudnessEnhancer: LoudnessEnhancer? = null
     private var attachedSessionId: Int = 0
     private var selectedPresetIndex: Int = -1
+    private var normalizeEnabled: Boolean = false
 
     fun refreshState(): EqualizerUiState {
         ensureAttached()
@@ -86,14 +89,47 @@ class AudioEqualizerManager {
         return readState()
     }
 
+    fun setNormalizeVolume(enabled: Boolean) {
+        normalizeEnabled = enabled
+        ensureLoudnessAttached()
+        try {
+            loudnessEnhancer?.setTargetGain(if (enabled) NORMALIZE_GAIN_MB else 0)
+            loudnessEnhancer?.enabled = enabled
+        } catch (_: Exception) {
+        }
+    }
+
     fun release() {
         try {
             equalizer?.release()
         } catch (_: Exception) {
         }
+        try {
+            loudnessEnhancer?.release()
+        } catch (_: Exception) {
+        }
         equalizer = null
+        loudnessEnhancer = null
         attachedSessionId = 0
         selectedPresetIndex = -1
+    }
+
+    private fun ensureLoudnessAttached() {
+        val sessionId = AudioSessionRegistry.currentSessionId()
+        if (sessionId <= 0) return
+        if (loudnessEnhancer != null && attachedSessionId == sessionId) return
+        try {
+            loudnessEnhancer?.release()
+        } catch (_: Exception) {
+        }
+        loudnessEnhancer = try {
+            LoudnessEnhancer(sessionId).apply {
+                setTargetGain(if (normalizeEnabled) NORMALIZE_GAIN_MB else 0)
+                enabled = normalizeEnabled
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun ensureAttached() {
@@ -107,6 +143,9 @@ class AudioEqualizerManager {
         } catch (_: Exception) {
             equalizer = null
             attachedSessionId = 0
+        }
+        if (normalizeEnabled) {
+            ensureLoudnessAttached()
         }
     }
 
@@ -140,5 +179,9 @@ class AudioEqualizerManager {
         } catch (_: Exception) {
             EqualizerUiState(isAvailable = false)
         }
+    }
+
+    companion object {
+        private const val NORMALIZE_GAIN_MB = 450
     }
 }

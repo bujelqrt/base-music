@@ -31,6 +31,8 @@ class MainActivity : ComponentActivity() {
                         homeFeedCacheStore = app.container.homeFeedCacheStore,
                         userLibraryStore = app.container.userLibraryStore,
                         listeningStatsStore = app.container.listeningStatsStore,
+                        audioSettingsStore = app.container.audioSettingsStore,
+                        offlineDownloadStore = app.container.offlineDownloadStore,
                         lyricsClient = app.container.lyricsClient,
                     ),
                 )

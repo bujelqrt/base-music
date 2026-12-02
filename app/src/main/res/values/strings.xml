@@ -141,8 +141,8 @@
     <string name="about_social_instagram_handle">@buzzleqrt</string>
     <string name="about_donate_section">Dukung &amp; Donasi</string>
     <string name="about_donate_title">Traktir kopi lewat QRIS</string>
-    <string name="about_donate_desc">Suka pakai Buzzle Music? Dukung pengembangan aplikasi ini dengan scan QRIS di bawah. Ketuk gambar untuk memperbesar.</string>
-    <string name="about_qris_tap_hint">Ketuk QRIS untuk tampilan layar penuh</string>
+    <string name="about_donate_desc">Ketuk untuk menampilkan kode QRIS donasi</string>
+    <string name="about_qris_tap_hint">Scan pakai e-wallet atau m-banking favoritmu</string>
     <string name="cd_qris_donate">Kode QRIS donasi</string>
     <string name="action_close">Tutup</string>
 
@@ -168,4 +168,42 @@
     <string name="vinyl_badge_night_owl_desc">Putar lagu lewat jam 22.00</string>
     <string name="vinyl_badge_replay_fan">Putar Ulang</string>
     <string name="vinyl_badge_replay_fan_desc">Ulang satu lagu minimal 5x</string>
+
+    <string name="download_error_generic">Gagal mengunduh lagu untuk offline.</string>
+    <string name="cd_download_track">Unduh untuk offline</string>
+    <string name="cd_downloaded_track">Sudah diunduh offline</string>
+    <string name="cd_open_queue">Lihat antrean berikutnya</string>
+    <string name="queue_title">Antrean Berikutnya</string>
+    <string name="queue_now_playing">Sedang diputar</string>
+    <string name="queue_up_next">Berikutnya</string>
+    <string name="queue_empty">Antrean masih kosong.</string>
+    <string name="cd_remove_queue">Hapus dari antrean</string>
+    <string name="cd_move_queue_up">Naikkan urutan</string>
+
+    <string name="cd_share_lyrics">Bagikan kartu lirik</string>
+    <string name="lyrics_share_hint">Pilih 1 hingga 4 baris lirik untuk dijadikan kartu</string>
+    <string name="lyrics_share_action">Bagikan Kartu</string>
+    <string name="lyrics_share_rendering">Menyiapkan kartu…</string>
+
+    <string name="koleksi_filter_downloads">Unduhan</string>
+    <string name="koleksi_downloads_title">Unduhan Offline</string>
+    <string name="koleksi_downloads_empty">Belum ada lagu yang diunduh. Ketuk ikon unduh di layar Sedang Diputar agar bisa diputar tanpa kuota.</string>
+    <string name="koleksi_downloads_delete_all">Hapus semua</string>
+
+    <string name="settings_audio_section">Pemutaran &amp; Kualitas Audio</string>
+    <string name="settings_quality_title">Kualitas streaming &amp; unduhan</string>
+    <string name="settings_quality_high">Tinggi</string>
+    <string name="settings_quality_high_desc">Bitrate terbaik yang tersedia</string>
+    <string name="settings_quality_normal">Normal</string>
+    <string name="settings_quality_normal_desc">Seimbang sekitar 128 kbps</string>
+    <string name="settings_quality_saver">Hemat Data</string>
+    <string name="settings_quality_saver_desc">Bitrate rendah agar kuota lebih irit</string>
+    <string name="settings_crossfade_title">Crossfade antar lagu</string>
+    <string name="settings_crossfade_off">Nonaktif</string>
+    <string name="settings_crossfade_desc">Transisi fade halus di awal dan akhir lagu.</string>
+    <string name="settings_normalize_title">Normalisasi volume</string>
+    <string name="settings_normalize_desc">Ratakan tingkat kenyaringan agar volume antar lagu lebih seimbang.</string>
+    <string name="settings_storage_section">Penyimpanan Offline</string>
+    <string name="settings_storage_downloads">Lagu tersimpan offline</string>
+    <string name="settings_storage_clear">Bersihkan unduhan</string>
 </resources>

@@ -67,6 +67,8 @@ fun MusicApp(
                 onClearSearch = viewModel::clearSearch,
                 onYouTubeItemClick = viewModel::playYouTubeItem,
                 onPlaySavedTrack = viewModel::playSavedTrack,
+                onPlayDownloadedTrack = viewModel::playDownloadedTrack,
+                onDeleteDownloadedTrack = viewModel::deleteDownloadedTrack,
                 onToggleLikeCurrent = viewModel::toggleLikeCurrentTrack,
                 onToggleLikeSavedTrack = viewModel::toggleLikeSavedTrack,
                 onCreatePlaylist = viewModel::createPlaylist,
@@ -92,8 +94,12 @@ fun MusicApp(
                 onVisibilityChanged = viewModel::setNowPlayingVisible,
                 onNavigateBack = { navController.popBackStack() },
                 onToggleLike = viewModel::toggleLikeCurrentTrack,
+                onDownloadCurrentTrack = viewModel::downloadCurrentTrack,
                 onAddCurrentTrackToPlaylist = viewModel::addCurrentTrackToPlaylist,
                 onCreatePlaylist = viewModel::createPlaylist,
+                onPlayQueueIndex = viewModel::playQueueIndex,
+                onRemoveFromQueue = viewModel::removeFromQueue,
+                onMoveQueueItem = viewModel::moveQueueItem,
                 onTogglePlayPause = viewModel::togglePlayPause,
                 onSkipPrevious = viewModel::skipPrevious,
                 onSkipNext = viewModel::skipNext,
@@ -106,6 +112,13 @@ fun MusicApp(
         }
         composable(Routes.SETTINGS) {
             SettingsScreen(
+                preferences = uiState.audioPreferences,
+                downloadedCount = uiState.downloadedTracks.size,
+                downloadedTotalBytes = uiState.downloadedTracks.sumOf { it.sizeBytes },
+                onSelectQuality = viewModel::setAudioQuality,
+                onCrossfadeChange = viewModel::setCrossfadeSeconds,
+                onToggleNormalize = viewModel::setNormalizeVolume,
+                onClearDownloads = viewModel::clearAllDownloads,
                 onNavigateBack = { navController.popBackStack() },
             )
         }

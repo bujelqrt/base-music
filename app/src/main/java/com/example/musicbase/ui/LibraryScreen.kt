@@ -87,6 +87,7 @@ import androidx.compose.ui.unit.sp
 import com.example.musicbase.R
 import com.example.musicbase.data.library.SavedTrack
 import com.example.musicbase.data.lyrics.LyricsParser
+import com.example.musicbase.data.offline.DownloadedTrack
 import com.example.musicbase.data.youtube.YouTubeHomeSection
 import com.example.musicbase.data.youtube.YouTubeMusicParser
 import com.example.musicbase.data.youtube.YouTubeSearchItem
@@ -143,6 +144,8 @@ fun LibraryScreen(
     onClearSearch: () -> Unit,
     onYouTubeItemClick: (YouTubeSearchItem) -> Unit,
     onPlaySavedTrack: (SavedTrack) -> Unit,
+    onPlayDownloadedTrack: (DownloadedTrack) -> Unit,
+    onDeleteDownloadedTrack: (String) -> Unit,
     onToggleLikeCurrent: () -> Unit,
     onToggleLikeSavedTrack: (SavedTrack) -> Unit,
     onCreatePlaylist: (String) -> Unit,
@@ -340,6 +343,8 @@ fun LibraryScreen(
                         uiState = uiState,
                         bottomContentPadding = bottomScrollPadding,
                         onPlaySavedTrack = onPlaySavedTrack,
+                        onPlayDownloadedTrack = onPlayDownloadedTrack,
+                        onDeleteDownloadedTrack = onDeleteDownloadedTrack,
                         onToggleLikeTrack = onToggleLikeSavedTrack,
                         onCreatePlaylist = onCreatePlaylist,
                         onDeletePlaylist = onDeletePlaylist,

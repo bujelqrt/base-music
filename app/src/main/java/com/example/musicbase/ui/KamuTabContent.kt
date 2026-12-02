@@ -32,7 +32,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -1496,6 +1495,13 @@ private fun KamuAboutView(
                         .aspectRatio(12f / 17f),
                 )
                 Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = stringResource(R.string.about_qris_tap_hint),
+                    fontSize = 12.sp,
+                    color = Color.White.copy(alpha = 0.62f),
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
                 TextButton(onClick = { showFullQris = false }) {
                     Text(
                         text = stringResource(R.string.action_close),
@@ -1670,7 +1676,7 @@ private fun KamuAboutView(
                 }
             }
 
-            // Support & QRIS Donation Card
+            // Support & QRIS Donation Row (QRIS image appears only when clicked)
             item(key = "about_donate") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -1681,60 +1687,12 @@ private fun KamuAboutView(
                         modifier = Modifier.padding(horizontal = 4.dp),
                     )
                     KamuGlassCard {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_qr_code),
-                                    contentDescription = null,
-                                    tint = Color.White.copy(alpha = 0.88f),
-                                    modifier = Modifier.size(22.dp),
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(
-                                    text = stringResource(R.string.about_donate_title),
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White,
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = stringResource(R.string.about_donate_desc),
-                                fontSize = 13.sp,
-                                lineHeight = 18.sp,
-                                color = Color.White.copy(alpha = 0.64f),
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Spacer(modifier = Modifier.height(14.dp))
-                            ArtworkImage(
-                                uri = qrisUri,
-                                contentDescription = stringResource(R.string.cd_qris_donate),
-                                cornerRadius = 16.dp,
-                                placeholderIconSize = 36.dp,
-                                contentScale = ContentScale.Fit,
-                                maxDimensionPx = 1024,
-                                modifier = Modifier
-                                    .widthIn(max = 260.dp)
-                                    .fillMaxWidth()
-                                    .aspectRatio(12f / 17f)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .clickable { showFullQris = true },
-                            )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text(
-                                text = stringResource(R.string.about_qris_tap_hint),
-                                fontSize = 12.sp,
-                                color = Color.White.copy(alpha = 0.50f),
-                            )
-                        }
+                        AboutSocialRow(
+                            iconRes = R.drawable.ic_qr_code,
+                            platform = stringResource(R.string.about_donate_title),
+                            handle = stringResource(R.string.about_donate_desc),
+                            onClick = { showFullQris = true },
+                        )
                     }
                 }
             }

@@ -57,21 +57,28 @@ import com.example.musicbase.R
 import com.example.musicbase.data.library.SavedArtist
 import com.example.musicbase.data.library.SavedTrack
 import com.example.musicbase.data.library.UserPlaylist
+import com.example.musicbase.data.offline.DownloadedTrack
 import com.example.musicbase.data.youtube.YouTubeMusicParser
 import com.example.musicbase.player.PlayerUiState
 import com.example.musicbase.player.formatDuration
 
 private enum class KoleksiFilter(val labelRes: Int) {
     ALL(R.string.koleksi_filter_all),
+    DOWNLOADS(R.string.koleksi_filter_downloads),
     PLAYLISTS(R.string.koleksi_filter_playlists),
     ARTISTS(R.string.koleksi_filter_artists),
     RECENT(R.string.koleksi_filter_recent),
 }
 
 private const val DETAIL_LIKED_ID = "__liked__"
+private const val DETAIL_DOWNLOADS_ID = "__downloads__"
 
 private val LikedGradient = Brush.linearGradient(
     colors = listOf(Color(0xFF450AF5), Color(0xFF8E8EE5)),
+)
+
+private val DownloadsGradient = Brush.linearGradient(
+    colors = listOf(Color(0xFF0E7A65), Color(0xFF28B596)),
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -80,6 +87,8 @@ fun KoleksiTabContent(
     uiState: PlayerUiState,
     bottomContentPadding: Dp,
     onPlaySavedTrack: (SavedTrack) -> Unit,
+    onPlayDownloadedTrack: (DownloadedTrack) -> Unit,
+    onDeleteDownloadedTrack: (String) -> Unit,
     onToggleLikeTrack: (SavedTrack) -> Unit,
     onCreatePlaylist: (String) -> Unit,
     onDeletePlaylist: (String) -> Unit,
@@ -156,9 +165,38 @@ fun KoleksiTabContent(
         )
     }
 
-    // Detail screen inside Koleksi tab (Liked Songs or a User Playlist)
+    // Detail screen inside Koleksi tab (Liked Songs, Offline Downloads, or a User Playlist)
     val currentDetailId = openCollectionId
     if (currentDetailId != null) {
+        if (currentDetailId == DETAIL_DOWNLOADS_ID) {
+            val downloadTracksAsSaved = uiState.downloadedTracks.map { dl ->
+                SavedTrack(
+                    videoId = dl.videoId,
+                    title = dl.title,
+                    artist = dl.artist,
+                    durationSec = dl.durationSec,
+                    thumbnailUrl = dl.thumbnailUrl,
+                    addedAtMs = dl.downloadedAtMs,
+                )
+            }
+            CollectionDetailView(
+                title = stringResource(R.string.koleksi_downloads_title),
+                isLikedCollection = false,
+                tracks = downloadTracksAsSaved,
+                activeTrackId = uiState.currentTrack?.id,
+                resolvingVideoId = uiState.resolvingVideoId,
+                bottomContentPadding = bottomContentPadding,
+                onBack = { openCollectionId = null },
+                onPlayTrack = { saved ->
+                    val dl = uiState.downloadedTracks.firstOrNull { it.videoId == saved.videoId }
+                    if (dl != null) onPlayDownloadedTrack(dl) else onPlaySavedTrack(saved)
+                },
+                onRemoveOrUnlike = { track -> onDeleteDownloadedTrack(track.videoId) },
+                onDeletePlaylist = null,
+            )
+            return
+        }
+
         val isLikedCollection = currentDetailId == DETAIL_LIKED_ID
         val playlist = if (!isLikedCollection) {
             uiState.playlists.firstOrNull { it.id == currentDetailId }
@@ -272,6 +310,81 @@ fun KoleksiTabContent(
             }
         }
 
+        // Offline Downloads filter view
+        if (activeFilter == KoleksiFilter.DOWNLOADS) {
+            if (uiState.downloadedTracks.isEmpty()) {
+                item(key = "downloads_empty") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 32.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.koleksi_downloads_empty),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+            } else {
+                items(
+                    items = uiState.downloadedTracks,
+                    key = { dl -> "dl_row_${dl.videoId}" },
+                ) { dl ->
+                    val trackId = YouTubeMusicParser.toStableNegativeTrackId(dl.videoId)
+                    val isActive = uiState.currentTrack?.id == trackId
+                    val sizeBadge = YouTubeMusicParser.formatByteSize(dl.sizeBytes)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 64.dp)
+                            .clickable { onPlayDownloadedTrack(dl) }
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ArtworkImage(
+                            uri = Uri.parse(dl.thumbnailUrl),
+                            contentDescription = dl.title,
+                            cornerRadius = 8.dp,
+                            placeholderIconSize = 22.dp,
+                            modifier = Modifier.size(50.dp),
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = dl.title,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isActive) MaterialTheme.colorScheme.primary else Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = if (sizeBadge.isNotBlank()) "${dl.artist} \u2022 $sizeBadge" else dl.artist,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(
+                            onClick = { onDeleteDownloadedTrack(dl.videoId) },
+                            modifier = Modifier.size(40.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_delete),
+                                contentDescription = stringResource(R.string.action_delete),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Pinned Liked Songs + User Playlists (in ALL or PLAYLISTS filter)
         if (activeFilter == KoleksiFilter.ALL || activeFilter == KoleksiFilter.PLAYLISTS) {
             if (isGridView) {
@@ -325,6 +438,15 @@ fun KoleksiTabContent(
                         trackCount = uiState.likedTracks.size,
                         onClick = { openCollectionId = DETAIL_LIKED_ID },
                     )
+                }
+                if (activeFilter == KoleksiFilter.ALL) {
+                    item(key = "koleksi_downloads_pinned") {
+                        OfflineDownloadsPinnedRow(
+                            count = uiState.downloadedTracks.size,
+                            totalBytes = uiState.downloadedTracks.sumOf { it.sizeBytes },
+                            onClick = { openCollectionId = DETAIL_DOWNLOADS_ID },
+                        )
+                    }
                 }
                 items(
                     items = sortedPlaylists,
@@ -530,6 +652,59 @@ private fun LikedSongsListRow(
             Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = stringResource(R.string.koleksi_playlist_subtitle, trackCount),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun OfflineDownloadsPinnedRow(
+    count: Int,
+    totalBytes: Long,
+    onClick: () -> Unit,
+) {
+    val sizeLabel = YouTubeMusicParser.formatByteSize(totalBytes)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 68.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(56.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(DownloadsGradient),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_download_done),
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(26.dp),
+            )
+        }
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = stringResource(R.string.koleksi_downloads_title),
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = if (count > 0 && sizeLabel.isNotBlank()) {
+                    "$count lagu \u2022 $sizeLabel"
+                } else {
+                    "$count lagu"
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
