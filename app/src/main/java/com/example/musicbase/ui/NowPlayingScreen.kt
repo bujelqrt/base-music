@@ -357,6 +357,27 @@ fun NowPlayingScreen(
                 )
             }
 
+            if (!uiState.onlineErrorMessage.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp)
+                        .padding(bottom = 10.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xCC3B1316))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        text = uiState.onlineErrorMessage,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        color = Color(0xFFFFD6D9),
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
             // Minimal editorial bottom row: Artist + Title (left) & Like + Playlist (right)
             Row(
                 modifier = Modifier

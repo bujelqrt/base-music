@@ -42,6 +42,22 @@ class YouTubeMusicClient(
         val osName: String,
         val osVersion: String,
         val androidSdkVersion: Int? = null,
+        val sendWebHeaders: Boolean = false,
+        val embedUrl: String? = null,
+    )
+
+    private data class StreamProbeResult(
+        val ok: Boolean,
+        val useQueryRange: Boolean = false,
+        val contentLengthBytes: Long = -1L,
+        val httpCode: Int = 0,
+    )
+
+    private data class VerifiedStreamSelection(
+        val streams: List<YouTubeAudioStream>,
+        val useQueryRange: Boolean,
+        val probedContentLength: Long,
+        val lastHttpCode: Int,
     )
 
     private sealed interface PlayerOutcome {
@@ -166,7 +182,7 @@ class YouTubeMusicClient(
         }
 
         var bestSuccess: PlayerOutcome.Success? = null
-        var verifiedStreams: List<YouTubeAudioStream> = emptyList()
+        var verifiedSelection: VerifiedStreamSelection? = null
         var lastFailureReason = "tidak ada format audio"
         var hasRefreshedForBot = false
 
@@ -188,13 +204,14 @@ class YouTubeMusicClient(
                     if (bestSuccess == null) {
                         bestSuccess = outcome
                     }
-                    val working = findWorkingStreams(outcome.streams, session.cookie)
-                    if (working.isNotEmpty()) {
+                    val selection = findWorkingStreams(outcome.streams, profile, session.cookie)
+                    if (selection.streams.isNotEmpty()) {
                         bestSuccess = outcome
-                        verifiedStreams = working
+                        verifiedSelection = selection
                         break
                     } else {
-                        lastFailureReason = "${profile.name} HTTP 403 pada stream audio"
+                        val codeHint = if (selection.lastHttpCode > 0) "HTTP ${selection.lastHttpCode}" else "gagal baca stream"
+                        lastFailureReason = "${profile.name} $codeHint"
                     }
                 }
             }
@@ -205,14 +222,44 @@ class YouTubeMusicClient(
             throw YouTubeMusicException("YouTube player $lastFailureReason untuk: $target")
         }
 
-        val audio = if (verifiedStreams.isNotEmpty()) verifiedStreams else finalSuccess.streams
+        val audio = if (verifiedSelection != null && verifiedSelection.streams.isNotEmpty()) {
+            verifiedSelection.streams
+        } else {
+            finalSuccess.streams
+        }
         val best = audio.firstOrNull()
             ?: throw YouTubeMusicException("Tidak ada URL audio langsung yang tersedia untuk: $videoId")
 
-        // Synchronize ExoPlayer's DataSource headers with the winning client profile
-        YouTubeStreamHeaderRegistry.update(
-            userAgent = best.userAgent,
+        // Register exact per-URL headers, known size, and range mode for ExoPlayer's YouTubeRangeHttpDataSource
+        val winningHeaders = YouTubeStreamHeaderRegistry.buildHeaders(
+            userAgent = finalSuccess.profile.userAgent,
+            sendWebHeaders = finalSuccess.profile.sendWebHeaders,
             cookie = session.cookie,
+        )
+        val useQueryRange = verifiedSelection?.useQueryRange ?: false
+        val probeSucceeded = verifiedSelection != null && verifiedSelection.streams.isNotEmpty()
+        audio.forEachIndexed { idx, stream ->
+            val knownSize = when {
+                idx == 0 && verifiedSelection != null && verifiedSelection.probedContentLength > 0L ->
+                    verifiedSelection.probedContentLength
+                stream.bytes > 0L -> stream.bytes
+                else -> -1L
+            }
+            YouTubeStreamHeaderRegistry.register(
+                url = stream.url,
+                config = YouTubeStreamRequestConfig(
+                    headers = winningHeaders,
+                    contentLengthBytes = knownSize,
+                    useQueryRange = useQueryRange,
+                    clientTag = finalSuccess.profile.name,
+                    probeSucceeded = probeSucceeded,
+                ),
+            )
+        }
+        // Keep primary stream as fallback default
+        YouTubeStreamHeaderRegistry.register(
+            url = best.url,
+            config = YouTubeStreamHeaderRegistry.configFor(best.url),
         )
 
         val videoDetails = finalSuccess.payload.optJSONObject("videoDetails") ?: JSONObject()
@@ -258,47 +305,119 @@ class YouTubeMusicClient(
 
     private fun findWorkingStreams(
         candidates: List<YouTubeAudioStream>,
+        profile: PlayerClientProfile,
         cookie: String,
-    ): List<YouTubeAudioStream> {
-        val working = mutableListOf<YouTubeAudioStream>()
+    ): VerifiedStreamSelection {
+        val headers = YouTubeStreamHeaderRegistry.buildHeaders(
+            userAgent = profile.userAgent,
+            sendWebHeaders = profile.sendWebHeaders,
+            cookie = cookie,
+        )
+        var lastHttpCode = 0
         val probeLimit = candidates.take(4)
         for (stream in probeLimit) {
-            if (probeStreamPlayable(stream, cookie)) {
-                working.add(stream)
-                // Keep remaining candidates behind the verified working stream as fallbacks
-                candidates.filterTo(working) { it.url != stream.url }
-                return working
+            val probe = probeStreamPlayable(stream, headers)
+            if (probe.httpCode > 0) {
+                lastHttpCode = probe.httpCode
+            }
+            if (probe.ok) {
+                val ordered = mutableListOf(stream)
+                candidates.filterTo(ordered) { it.url != stream.url }
+                return VerifiedStreamSelection(
+                    streams = ordered,
+                    useQueryRange = probe.useQueryRange,
+                    probedContentLength = probe.contentLengthBytes,
+                    lastHttpCode = probe.httpCode,
+                )
             }
         }
-        return emptyList()
+        return VerifiedStreamSelection(
+            streams = emptyList(),
+            useQueryRange = false,
+            probedContentLength = -1L,
+            lastHttpCode = lastHttpCode,
+        )
     }
 
-    private fun probeStreamPlayable(stream: YouTubeAudioStream, cookie: String): Boolean {
-        val conn = openConnection(stream.url, method = "GET")
-        return try {
-            conn.connectTimeout = 6_000
-            conn.readTimeout = 6_000
-            conn.instanceFollowRedirects = true
-            conn.setRequestProperty("User-Agent", stream.userAgent)
-            conn.setRequestProperty("Origin", ORIGIN)
-            conn.setRequestProperty("Referer", "$ORIGIN/")
-            conn.setRequestProperty("Range", "bytes=0-63")
-            if (cookie.isNotBlank()) {
-                conn.setRequestProperty("Cookie", cookie)
-            }
-            val code = conn.responseCode
-            if (code !in 200..299) {
-                false
-            } else {
+    private fun probeStreamPlayable(
+        stream: YouTubeAudioStream,
+        headers: Map<String, String>,
+    ): StreamProbeResult {
+        val headerProbe = probeSingleRange(
+            url = stream.url,
+            headers = headers,
+            rangeHeader = "bytes=0-65535",
+            useQueryRange = false,
+            fallbackSize = stream.bytes,
+        )
+        if (headerProbe.ok) return headerProbe
+
+        val queryUrl = YouTubeRangeUtils.appendQueryRange(stream.url, 0L, 65535L)
+        val queryProbe = probeSingleRange(
+            url = queryUrl,
+            headers = headers,
+            rangeHeader = null,
+            useQueryRange = true,
+            fallbackSize = stream.bytes,
+        )
+        if (queryProbe.ok) return queryProbe
+
+        return if (queryProbe.httpCode > 0) queryProbe else headerProbe
+    }
+
+    private fun probeSingleRange(
+        url: String,
+        headers: Map<String, String>,
+        rangeHeader: String?,
+        useQueryRange: Boolean,
+        fallbackSize: Long,
+    ): StreamProbeResult {
+        var currentUrl = url
+        for (hop in 0..4) {
+            val conn = openConnection(currentUrl, method = "GET")
+            try {
+                conn.connectTimeout = 6_000
+                conn.readTimeout = 6_000
+                conn.instanceFollowRedirects = false
+                conn.setRequestProperty("Accept-Encoding", "identity")
+                headers.forEach { (key, value) -> conn.setRequestProperty(key, value) }
+                if (rangeHeader != null) {
+                    conn.setRequestProperty("Range", rangeHeader)
+                }
+                val code = conn.responseCode
+                if (code in setOf(301, 302, 303, 307, 308)) {
+                    val loc = conn.getHeaderField("Location")
+                    if (loc.isNullOrBlank() || hop == 4) {
+                        return StreamProbeResult(ok = false, useQueryRange = useQueryRange, httpCode = code)
+                    }
+                    currentUrl = URL(URL(currentUrl), loc).toString()
+                    continue
+                }
+                if (code !in 200..299) {
+                    return StreamProbeResult(ok = false, useQueryRange = useQueryRange, httpCode = code)
+                }
                 val buf = ByteArray(16)
                 val read = conn.inputStream.use { it.read(buf) }
-                read > 0
+                if (read <= 0 || buf[0] == '<'.code.toByte()) {
+                    return StreamProbeResult(ok = false, useQueryRange = useQueryRange, httpCode = code)
+                }
+                val parsedTotal = YouTubeRangeUtils.parseContentRangeTotalLength(
+                    conn.getHeaderField("Content-Range"),
+                )
+                val resolvedSize = parsedTotal ?: fallbackSize.takeIf { it > 0L } ?: -1L
+                return StreamProbeResult(
+                    ok = true,
+                    useQueryRange = useQueryRange,
+                    contentLengthBytes = resolvedSize,
+                    httpCode = code,
+                )
+            } catch (_: Exception) {
+                return StreamProbeResult(ok = false, useQueryRange = useQueryRange, httpCode = 0)
+            } finally {
+                conn.disconnect()
             }
-        } catch (_: Exception) {
-            false
-        } finally {
-            conn.disconnect()
         }
+        return StreamProbeResult(ok = false, useQueryRange = useQueryRange, httpCode = 0)
     }
 
     private fun getOrHarvestSession(forceRefresh: Boolean): SessionLookup {
@@ -475,11 +594,13 @@ class YouTubeMusicClient(
             conn.setRequestProperty("User-Agent", profile.userAgent)
             conn.setRequestProperty("x-youtube-client-name", profile.headerId)
             conn.setRequestProperty("x-youtube-client-version", profile.version)
-            conn.setRequestProperty("Origin", ORIGIN)
-            conn.setRequestProperty("Referer", "$ORIGIN/")
             conn.setRequestProperty("x-goog-visitor-id", session.visitorData)
-            if (session.cookie.isNotEmpty()) {
-                conn.setRequestProperty("Cookie", session.cookie)
+            if (profile.sendWebHeaders) {
+                conn.setRequestProperty("Origin", ORIGIN)
+                conn.setRequestProperty("Referer", "$ORIGIN/")
+                if (session.cookie.isNotEmpty()) {
+                    conn.setRequestProperty("Cookie", session.cookie)
+                }
             }
 
             val bytes = body.toString().toByteArray(StandardCharsets.UTF_8)
@@ -521,6 +642,9 @@ class YouTubeMusicClient(
         }
         return JSONObject().apply {
             put("client", client)
+            profile.embedUrl?.let { url ->
+                put("thirdParty", JSONObject().apply { put("embedUrl", url) })
+            }
         }
     }
 
@@ -698,6 +822,7 @@ class YouTubeMusicClient(
             deviceModel = "RealityDevice17,1",
             osName = "visionOS",
             osVersion = "26.5.23O471",
+            sendWebHeaders = true,
         )
 
         private val ANDROID_VR_PROFILE = PlayerClientProfile(
@@ -710,6 +835,7 @@ class YouTubeMusicClient(
             osName = "Android",
             osVersion = "12L",
             androidSdkVersion = 32,
+            sendWebHeaders = false,
         )
 
         private val IOS_PROFILE = PlayerClientProfile(
@@ -721,6 +847,7 @@ class YouTubeMusicClient(
             deviceModel = "iPhone16,2",
             osName = "iPhone",
             osVersion = "18.3.2.22D82",
+            sendWebHeaders = false,
         )
 
         private val ANDROID_PROFILE = PlayerClientProfile(
@@ -731,13 +858,26 @@ class YouTubeMusicClient(
             osName = "Android",
             osVersion = "14",
             androidSdkVersion = 34,
+            sendWebHeaders = false,
+        )
+
+        private val TV_EMBEDDED_PROFILE = PlayerClientProfile(
+            name = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+            headerId = "85",
+            version = "2.0",
+            userAgent = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
+            osName = "Cobalt",
+            osVersion = "22",
+            sendWebHeaders = true,
+            embedUrl = "https://www.youtube.com/",
         )
 
         private val PLAYER_PROFILES = listOf(
-            ANDROID_VR_PROFILE,
             VISIONOS_PROFILE,
+            ANDROID_VR_PROFILE,
             IOS_PROFILE,
             ANDROID_PROFILE,
+            TV_EMBEDDED_PROFILE,
         )
     }
 }

@@ -143,7 +143,6 @@ class PlayerViewModel(
                 if (nextIndex in streams.indices) {
                     streamAttemptByTrackId[activeTrack.id] = nextIndex
                     val nextStream = streams[nextIndex]
-                    YouTubeStreamHeaderRegistry.update(userAgent = nextStream.userAgent)
                     val updatedTrack = activeTrack.copy(uri = Uri.parse(nextStream.url))
                     _uiState.update { state ->
                         val updatedList = state.onlineTracks.map { item ->
@@ -162,14 +161,26 @@ class PlayerViewModel(
                 }
             }
 
+            val streamMeta = activeTrack?.uri?.toString()?.let { url ->
+                val cfg = YouTubeStreamHeaderRegistry.configFor(url)
+                val mode = if (cfg.useQueryRange) "qrange" else "hrange"
+                val probed = if (cfg.probeSucceeded) "ok" else "unprobed"
+                "[${cfg.clientTag}/$mode/$probed]"
+            }
             val causeDetail = generateSequence<Throwable>(error) { it.cause }
                 .mapNotNull { it.message?.trim()?.takeIf { msg -> msg.isNotEmpty() } }
                 .lastOrNull()
-                ?.take(70)
-            val diagnostic = if (causeDetail != null) {
-                "${error.errorCodeName}: $causeDetail"
-            } else {
-                error.errorCodeName
+                ?.take(80)
+            val diagnostic = buildString {
+                if (streamMeta != null) {
+                    append(streamMeta)
+                    append(" ")
+                }
+                append(error.errorCodeName)
+                if (causeDetail != null) {
+                    append(": ")
+                    append(causeDetail)
+                }
             }
             _uiState.update {
                 it.copy(
@@ -542,7 +553,6 @@ class PlayerViewModel(
                 savedTrackById[trackId] = savedTrack
                 fallbackStreamsByTrackId[trackId] = result.audio
                 streamAttemptByTrackId[trackId] = 0
-                YouTubeStreamHeaderRegistry.update(userAgent = result.best.userAgent)
 
                 val track = Track(
                     id = trackId,
@@ -646,7 +656,17 @@ class PlayerViewModel(
         val mediaController = controller ?: return
         if (mediaController.isPlaying) {
             mediaController.pause()
-        } else if (mediaController.mediaItemCount > 0) {
+            return
+        }
+        val saved = _uiState.value.currentSavedTrack
+        if (mediaController.playerError != null && saved != null) {
+            resolveAndPlayOnline(queryOrUrl = saved.videoId, targetVideoId = saved.videoId)
+            return
+        }
+        if (mediaController.mediaItemCount > 0) {
+            if (mediaController.playbackState == Player.STATE_IDLE) {
+                mediaController.prepare()
+            }
             mediaController.play()
         }
     }

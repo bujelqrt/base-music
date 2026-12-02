@@ -7,9 +7,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -17,8 +15,6 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.example.musicbase.MainActivity
 import com.example.musicbase.R
-import com.example.musicbase.data.youtube.YouTubeMusicClient
-import com.example.musicbase.data.youtube.YouTubeStreamHeaderRegistry
 
 class MusicService : MediaSessionService() {
 
@@ -33,19 +29,10 @@ class MusicService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
-        val dynamicHttpFactory = DataSource.Factory {
-            val headers = YouTubeStreamHeaderRegistry.currentHeaders()
-            val ua = headers["User-Agent"] ?: YouTubeMusicClient.USER_AGENT
-            val extra = headers.filterKeys { !it.equals("User-Agent", ignoreCase = true) }
-            DefaultHttpDataSource.Factory()
-                .setUserAgent(ua)
-                .setDefaultRequestProperties(extra)
-                .setConnectTimeoutMs(15_000)
-                .setReadTimeoutMs(15_000)
-                .setAllowCrossProtocolRedirects(true)
-                .createDataSource()
-        }
-        val dataSourceFactory = DefaultDataSource.Factory(this, dynamicHttpFactory)
+        val dataSourceFactory = DefaultDataSource.Factory(
+            this,
+            YouTubeRangeHttpDataSource.Factory(),
+        )
 
         val player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
