@@ -81,8 +81,8 @@ data class FloatingNavDestination(
     val iconRes: Int,
 )
 
-private val DarkGlassSurfaceColor = Color(0xFF161922).copy(alpha = 0.60f)
-private val DarkGlassShadowColor = Color.Black.copy(alpha = 0.35f)
+private val DarkGlassSurfaceColor = Color(0xFF101218).copy(alpha = 0.74f)
+private val DarkGlassShadowColor = Color.Black.copy(alpha = 0.42f)
 
 @Composable
 fun FloatingGlassCircleButton(
@@ -103,11 +103,11 @@ fun FloatingGlassCircleButton(
                 shape = { CircleShape },
                 effects = {
                     vibrancy()
-                    blur(10f.dp.toPx())
+                    blur(22f.dp.toPx())
                     lens(16f.dp.toPx(), 16f.dp.toPx())
                 },
                 highlight = { Highlight.Default },
-                shadow = { Shadow(radius = 18f.dp, color = DarkGlassShadowColor) },
+                shadow = { Shadow(radius = 20f.dp, color = DarkGlassShadowColor) },
                 onDrawSurface = { drawRect(DarkGlassSurfaceColor) },
             )
             .clip(CircleShape)
@@ -161,11 +161,11 @@ fun FloatingLiquidGlassMiniPlayer(
                 shape = { pillShape },
                 effects = {
                     vibrancy()
-                    blur(10f.dp.toPx())
+                    blur(22f.dp.toPx())
                     lens(16f.dp.toPx(), 16f.dp.toPx())
                 },
                 highlight = { Highlight.Default },
-                shadow = { Shadow(radius = 20f.dp, color = DarkGlassShadowColor) },
+                shadow = { Shadow(radius = 22f.dp, color = DarkGlassShadowColor) },
                 onDrawSurface = { drawRect(DarkGlassSurfaceColor) },
             )
             .clip(pillShape)
@@ -458,11 +458,11 @@ fun MorphingLiquidGlassNavBar(
                     shape = { CircleShape },
                     effects = {
                         vibrancy()
-                        blur(10f.dp.toPx())
-                        lens(22f.dp.toPx(), 22f.dp.toPx())
+                        blur(22f.dp.toPx())
+                        lens(20f.dp.toPx(), 20f.dp.toPx())
                     },
                     highlight = { Highlight.Default },
-                    shadow = { Shadow(radius = 20f.dp, color = DarkGlassShadowColor) },
+                    shadow = { Shadow(radius = 22f.dp, color = DarkGlassShadowColor) },
                     layerBlock = {
                         val p = pressAnim.value * expandedContentAlpha
                         val s = lerp(1f, 1.018f, p)

@@ -74,7 +74,6 @@ fun MusicApp(
                 onRemoveTrackFromPlaylist = viewModel::removeTrackFromPlaylist,
                 onTogglePlayPause = viewModel::togglePlayPause,
                 onSkipNext = viewModel::skipNext,
-                onToggleShuffle = viewModel::toggleShuffle,
                 onOpenNowPlaying = { navController.navigate(Routes.NOW_PLAYING) },
                 onOpenSettings = { navController.navigate(Routes.SETTINGS) },
             )

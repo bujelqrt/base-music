@@ -32,10 +32,23 @@ class YouTubeMusicClient(
         val limit: Int,
     )
 
+    private data class PlayerClientProfile(
+        val name: String,
+        val headerId: String,
+        val version: String,
+        val userAgent: String,
+        val deviceMake: String? = null,
+        val deviceModel: String? = null,
+        val osName: String,
+        val osVersion: String,
+        val androidSdkVersion: Int? = null,
+    )
+
     private sealed interface PlayerOutcome {
         data class Success(
             val payload: JSONObject,
             val streams: List<YouTubeAudioStream>,
+            val profile: PlayerClientProfile,
         ) : PlayerOutcome
 
         data class Failure(
@@ -56,19 +69,19 @@ class YouTubeMusicClient(
                 id = "quick_picks",
                 title = "Pilihan cepat",
                 query = "indie indonesia official music video",
-                limit = 8,
+                limit = 14,
             ),
             ShelfSpec(
                 id = "pop_indonesia",
                 title = "Pop Indonesia",
                 query = "pop indonesia official music video",
-                limit = 10,
+                limit = 14,
             ),
             ShelfSpec(
                 id = "global_hits",
                 title = "Hits Global",
                 query = "pop song official music video vevo",
-                limit = 10,
+                limit = 14,
             ),
         )
 
@@ -152,27 +165,58 @@ class YouTubeMusicClient(
             searched = true
         }
 
-        var outcome = fetchPlayer(session, videoId)
-        if (outcome is PlayerOutcome.Failure && outcome.isBotCheck) {
-            lookup = getOrHarvestSession(forceRefresh = true)
-            session = lookup.session
-            outcome = fetchPlayer(session, videoId)
-        }
+        var bestSuccess: PlayerOutcome.Success? = null
+        var verifiedStreams: List<YouTubeAudioStream> = emptyList()
+        var lastFailureReason = "tidak ada format audio"
+        var hasRefreshedForBot = false
 
-        val success = when (outcome) {
-            is PlayerOutcome.Success -> outcome
-            is PlayerOutcome.Failure -> {
-                val target = if (searched) raw else videoId
-                throw YouTubeMusicException("YouTube player ${outcome.reason} untuk: $target")
+        for (profile in PLAYER_PROFILES) {
+            var outcome = fetchPlayer(session, videoId, profile)
+            if (outcome is PlayerOutcome.Failure && outcome.isBotCheck && !hasRefreshedForBot) {
+                hasRefreshedForBot = true
+                lookup = getOrHarvestSession(forceRefresh = true)
+                session = lookup.session
+                outcome = fetchPlayer(session, videoId, profile)
+            }
+
+            when (outcome) {
+                is PlayerOutcome.Failure -> {
+                    lastFailureReason = "${profile.name} ${outcome.reason}"
+                }
+
+                is PlayerOutcome.Success -> {
+                    if (bestSuccess == null) {
+                        bestSuccess = outcome
+                    }
+                    val working = findWorkingStreams(outcome.streams, session.cookie)
+                    if (working.isNotEmpty()) {
+                        bestSuccess = outcome
+                        verifiedStreams = working
+                        break
+                    } else {
+                        lastFailureReason = "${profile.name} HTTP 403 pada stream audio"
+                    }
+                }
             }
         }
 
-        val audio = success.streams
+        val finalSuccess = bestSuccess ?: run {
+            val target = if (searched) raw else videoId
+            throw YouTubeMusicException("YouTube player $lastFailureReason untuk: $target")
+        }
+
+        val audio = if (verifiedStreams.isNotEmpty()) verifiedStreams else finalSuccess.streams
         val best = audio.firstOrNull()
             ?: throw YouTubeMusicException("Tidak ada URL audio langsung yang tersedia untuk: $videoId")
 
-        val videoDetails = success.payload.optJSONObject("videoDetails") ?: JSONObject()
-        val microformat = success.payload
+        // Synchronize ExoPlayer's DataSource headers with the winning client profile
+        YouTubeStreamHeaderRegistry.update(
+            userAgent = best.userAgent,
+            cookie = session.cookie,
+        )
+
+        val videoDetails = finalSuccess.payload.optJSONObject("videoDetails") ?: JSONObject()
+        val microformat = finalSuccess.payload
             .optJSONObject("microformat")
             ?.optJSONObject("playerMicroformatRenderer")
             ?: JSONObject()
@@ -210,6 +254,51 @@ class YouTubeMusicClient(
             best = best,
             elapsedMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L),
         )
+    }
+
+    private fun findWorkingStreams(
+        candidates: List<YouTubeAudioStream>,
+        cookie: String,
+    ): List<YouTubeAudioStream> {
+        val working = mutableListOf<YouTubeAudioStream>()
+        val probeLimit = candidates.take(4)
+        for (stream in probeLimit) {
+            if (probeStreamPlayable(stream, cookie)) {
+                working.add(stream)
+                // Keep remaining candidates behind the verified working stream as fallbacks
+                candidates.filterTo(working) { it.url != stream.url }
+                return working
+            }
+        }
+        return emptyList()
+    }
+
+    private fun probeStreamPlayable(stream: YouTubeAudioStream, cookie: String): Boolean {
+        val conn = openConnection(stream.url, method = "GET")
+        return try {
+            conn.connectTimeout = 6_000
+            conn.readTimeout = 6_000
+            conn.instanceFollowRedirects = true
+            conn.setRequestProperty("User-Agent", stream.userAgent)
+            conn.setRequestProperty("Origin", ORIGIN)
+            conn.setRequestProperty("Referer", "$ORIGIN/")
+            conn.setRequestProperty("Range", "bytes=0-63")
+            if (cookie.isNotBlank()) {
+                conn.setRequestProperty("Cookie", cookie)
+            }
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                false
+            } else {
+                val buf = ByteArray(16)
+                val read = conn.inputStream.use { it.read(buf) }
+                read > 0
+            }
+        } catch (_: Exception) {
+            false
+        } finally {
+            conn.disconnect()
+        }
     }
 
     private fun getOrHarvestSession(forceRefresh: Boolean): SessionLookup {
@@ -260,10 +349,10 @@ class YouTubeMusicClient(
     ): List<YouTubeSearchItem> {
         val requestBody = JSONObject().apply {
             put("query", query)
-            put("context", buildContextJson(session.visitorData, gl = "ID"))
+            put("context", buildContextJson(VISIONOS_PROFILE, session.visitorData, gl = "ID"))
         }
 
-        val responseText = postInnerTube(SEARCH_URL, session, requestBody)
+        val responseText = postInnerTube(SEARCH_URL, session, VISIONOS_PROFILE, requestBody)
         val json = try {
             JSONObject(responseText)
         } catch (e: Exception) {
@@ -286,10 +375,10 @@ class YouTubeMusicClient(
     private fun searchVideoId(session: YouTubeSession, query: String): String {
         val requestBody = JSONObject().apply {
             put("query", query)
-            put("context", buildContextJson(session.visitorData))
+            put("context", buildContextJson(VISIONOS_PROFILE, session.visitorData))
         }
 
-        val responseText = postInnerTube(SEARCH_URL, session, requestBody)
+        val responseText = postInnerTube(SEARCH_URL, session, VISIONOS_PROFILE, requestBody)
         val json = try {
             JSONObject(responseText)
         } catch (e: Exception) {
@@ -300,16 +389,20 @@ class YouTubeMusicClient(
             ?: throw YouTubeMusicException("YouTube search tidak menemukan hasil untuk: $query")
     }
 
-    private fun fetchPlayer(session: YouTubeSession, videoId: String): PlayerOutcome {
+    private fun fetchPlayer(
+        session: YouTubeSession,
+        videoId: String,
+        profile: PlayerClientProfile,
+    ): PlayerOutcome {
         val requestBody = JSONObject().apply {
             put("videoId", videoId)
             put("racyCheckOk", true)
             put("contentCheckOk", true)
-            put("context", buildContextJson(session.visitorData))
+            put("context", buildContextJson(profile, session.visitorData))
         }
 
         val responseText = try {
-            postInnerTube(PLAYER_URL, session, requestBody)
+            postInnerTube(PLAYER_URL, session, profile, requestBody)
         } catch (e: YouTubeMusicException) {
             return PlayerOutcome.Failure(reason = e.message ?: "network error")
         }
@@ -330,49 +423,60 @@ class YouTubeMusicClient(
             )
         }
 
-        val adaptiveFormats = json
-            .optJSONObject("streamingData")
-            ?.optJSONArray("adaptiveFormats")
-            ?: return PlayerOutcome.Failure(reason = "tidak ada format audio")
+        val streamingData = json.optJSONObject("streamingData")
+            ?: return PlayerOutcome.Failure(reason = "tidak ada streamingData")
 
-        val rawFormats = buildList(adaptiveFormats.length()) {
-            for (i in 0 until adaptiveFormats.length()) {
-                val item = adaptiveFormats.optJSONObject(i) ?: continue
-                val mimeType = item.optNonNullString("mimeType")
-                if (!mimeType.startsWith("audio/")) continue
-                add(
-                    RawAudioFormat(
-                        url = item.optNonNullString("url"),
-                        mimeType = mimeType,
-                        audioBitrate = item.optNonNullString("audioBitrate").toIntOrNull(),
-                        bitrate = item.optNonNullString("bitrate").toLongOrNull(),
-                        contentLength = item.optNonNullString("contentLength").toLongOrNull(),
-                    ),
-                )
-            }
+        val rawFormats = buildList {
+            collectRawFormats(streamingData.optJSONArray("adaptiveFormats"), this)
+            collectRawFormats(streamingData.optJSONArray("formats"), this)
         }
 
-        val streams = YouTubeMusicParser.selectAudioStreams(rawFormats)
+        val streams = YouTubeMusicParser.selectAudioStreams(
+            rawFormats = rawFormats,
+            userAgent = profile.userAgent,
+            clientTag = profile.name,
+        )
         if (streams.isEmpty()) {
             return PlayerOutcome.Failure(reason = "tidak ada format audio dengan URL langsung")
         }
 
-        return PlayerOutcome.Success(payload = json, streams = streams)
+        return PlayerOutcome.Success(payload = json, streams = streams, profile = profile)
+    }
+
+    private fun collectRawFormats(array: JSONArray?, out: MutableList<RawAudioFormat>) {
+        if (array == null) return
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: continue
+            val mimeType = item.optNonNullString("mimeType")
+            val url = item.optNonNullString("url")
+            if (url.isBlank() || mimeType.isBlank()) continue
+            out.add(
+                RawAudioFormat(
+                    url = url,
+                    mimeType = mimeType,
+                    audioBitrate = item.optNonNullString("audioBitrate").toIntOrNull(),
+                    bitrate = item.optNonNullString("bitrate").toLongOrNull(),
+                    contentLength = item.optNonNullString("contentLength").toLongOrNull(),
+                ),
+            )
+        }
     }
 
     private fun postInnerTube(
         endpoint: String,
         session: YouTubeSession,
+        profile: PlayerClientProfile,
         body: JSONObject,
     ): String {
         val conn = openConnection(endpoint, method = "POST")
         try {
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            conn.setRequestProperty("User-Agent", USER_AGENT)
-            conn.setRequestProperty("x-youtube-client-name", CLIENT_NAME_HEADER)
-            conn.setRequestProperty("x-youtube-client-version", CLIENT_VERSION)
+            conn.setRequestProperty("User-Agent", profile.userAgent)
+            conn.setRequestProperty("x-youtube-client-name", profile.headerId)
+            conn.setRequestProperty("x-youtube-client-version", profile.version)
             conn.setRequestProperty("Origin", ORIGIN)
+            conn.setRequestProperty("Referer", "$ORIGIN/")
             conn.setRequestProperty("x-goog-visitor-id", session.visitorData)
             if (session.cookie.isNotEmpty()) {
                 conn.setRequestProperty("Cookie", session.cookie)
@@ -397,15 +501,20 @@ class YouTubeMusicClient(
         }
     }
 
-    private fun buildContextJson(visitorData: String, gl: String = GL): JSONObject {
+    private fun buildContextJson(
+        profile: PlayerClientProfile,
+        visitorData: String,
+        gl: String = GL,
+    ): JSONObject {
         val client = JSONObject().apply {
-            put("clientName", CLIENT_NAME)
-            put("clientVersion", CLIENT_VERSION)
-            put("deviceMake", DEVICE_MAKE)
-            put("deviceModel", DEVICE_MODEL)
-            put("userAgent", USER_AGENT)
-            put("osName", OS_NAME)
-            put("osVersion", OS_VERSION)
+            put("clientName", profile.name)
+            put("clientVersion", profile.version)
+            profile.deviceMake?.let { put("deviceMake", it) }
+            profile.deviceModel?.let { put("deviceModel", it) }
+            put("userAgent", profile.userAgent)
+            put("osName", profile.osName)
+            put("osVersion", profile.osVersion)
+            profile.androidSdkVersion?.let { put("androidSdkVersion", it) }
             put("hl", HL)
             put("gl", gl)
             put("visitorData", visitorData)
@@ -574,18 +683,61 @@ class YouTubeMusicClient(
         private const val SEARCH_URL = "https://www.youtube.com/youtubei/v1/search?prettyPrint=false"
         private const val PLAYER_URL = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
         private const val ORIGIN = "https://www.youtube.com"
-
-        private const val CLIENT_NAME = "VISIONOS"
-        private const val CLIENT_NAME_HEADER = "101"
-        private const val CLIENT_VERSION = "1.02"
-        private const val DEVICE_MAKE = "Apple"
-        private const val DEVICE_MODEL = "RealityDevice17,1"
-        private const val OS_NAME = "visionOS"
-        private const val OS_VERSION = "26.5.23O471"
         private const val HL = "en"
         private const val GL = "US"
 
         private const val DEFAULT_TIMEOUT_MS = 15_000
         private const val SESSION_TTL_MS = 10L * 60L * 1000L
+
+        private val VISIONOS_PROFILE = PlayerClientProfile(
+            name = "VISIONOS",
+            headerId = "101",
+            version = "1.02",
+            userAgent = USER_AGENT,
+            deviceMake = "Apple",
+            deviceModel = "RealityDevice17,1",
+            osName = "visionOS",
+            osVersion = "26.5.23O471",
+        )
+
+        private val ANDROID_VR_PROFILE = PlayerClientProfile(
+            name = "ANDROID_VR",
+            headerId = "28",
+            version = "1.65.10",
+            userAgent = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            deviceMake = "Oculus",
+            deviceModel = "Quest 3",
+            osName = "Android",
+            osVersion = "12L",
+            androidSdkVersion = 32,
+        )
+
+        private val IOS_PROFILE = PlayerClientProfile(
+            name = "IOS",
+            headerId = "5",
+            version = "20.10.4",
+            userAgent = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+            deviceMake = "Apple",
+            deviceModel = "iPhone16,2",
+            osName = "iPhone",
+            osVersion = "18.3.2.22D82",
+        )
+
+        private val ANDROID_PROFILE = PlayerClientProfile(
+            name = "ANDROID",
+            headerId = "3",
+            version = "20.10.38",
+            userAgent = "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip",
+            osName = "Android",
+            osVersion = "14",
+            androidSdkVersion = 34,
+        )
+
+        private val PLAYER_PROFILES = listOf(
+            ANDROID_VR_PROFILE,
+            VISIONOS_PROFILE,
+            IOS_PROFILE,
+            ANDROID_PROFILE,
+        )
     }
 }

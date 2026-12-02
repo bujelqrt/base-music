@@ -36,6 +36,8 @@ data class YouTubeAudioStream(
     val url: String,
     val bitrateKbps: Int,
     val bytes: Long,
+    val userAgent: String = YouTubeMusicClient.USER_AGENT,
+    val clientTag: String = "VISIONOS",
 )
 
 data class YouTubeTrackResult(

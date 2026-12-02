@@ -25,10 +25,12 @@ import com.example.musicbase.data.library.UserPlaylist
 import com.example.musicbase.data.lyrics.LyricsClient
 import com.example.musicbase.data.lyrics.TrackLyrics
 import com.example.musicbase.data.youtube.HomeFeedCacheStore
+import com.example.musicbase.data.youtube.YouTubeAudioStream
 import com.example.musicbase.data.youtube.YouTubeHomeSection
 import com.example.musicbase.data.youtube.YouTubeMusicClient
 import com.example.musicbase.data.youtube.YouTubeMusicParser
 import com.example.musicbase.data.youtube.YouTubeSearchItem
+import com.example.musicbase.data.youtube.YouTubeStreamHeaderRegistry
 import com.google.common.util.concurrent.ListenableFuture
 import java.util.Locale
 import java.util.UUID
@@ -99,6 +101,8 @@ class PlayerViewModel(
     private var lastLyricsTrackId: Long? = null
     private var hasRefreshedHomeFromNetwork: Boolean = false
     private val savedTrackById = HashMap<Long, SavedTrack>()
+    private val fallbackStreamsByTrackId = HashMap<Long, List<YouTubeAudioStream>>()
+    private val streamAttemptByTrackId = HashMap<Long, Int>()
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -132,10 +136,45 @@ class PlayerViewModel(
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            val activeTrack = _uiState.value.currentTrack
+            if (activeTrack != null) {
+                val streams = fallbackStreamsByTrackId[activeTrack.id].orEmpty()
+                val nextIndex = (streamAttemptByTrackId[activeTrack.id] ?: 0) + 1
+                if (nextIndex in streams.indices) {
+                    streamAttemptByTrackId[activeTrack.id] = nextIndex
+                    val nextStream = streams[nextIndex]
+                    YouTubeStreamHeaderRegistry.update(userAgent = nextStream.userAgent)
+                    val updatedTrack = activeTrack.copy(uri = Uri.parse(nextStream.url))
+                    _uiState.update { state ->
+                        val updatedList = state.onlineTracks.map { item ->
+                            if (item.id == activeTrack.id) updatedTrack else item
+                        }
+                        state.copy(
+                            onlineTracks = updatedList,
+                            onlineErrorMessage = null,
+                        )
+                    }
+                    val activeIdx = _uiState.value.onlineTracks.indexOfFirst { it.id == activeTrack.id }
+                    if (activeIdx >= 0) {
+                        playOnlineFromList(activeIdx)
+                        return
+                    }
+                }
+            }
+
+            val causeDetail = generateSequence<Throwable>(error) { it.cause }
+                .mapNotNull { it.message?.trim()?.takeIf { msg -> msg.isNotEmpty() } }
+                .lastOrNull()
+                ?.take(70)
+            val diagnostic = if (causeDetail != null) {
+                "${error.errorCodeName}: $causeDetail"
+            } else {
+                error.errorCodeName
+            }
             _uiState.update {
                 it.copy(
                     isPlaying = false,
-                    onlineErrorMessage = appContext.getString(R.string.youtube_error_playback),
+                    onlineErrorMessage = "${appContext.getString(R.string.youtube_error_playback)} ($diagnostic)",
                 )
             }
             updatePositionPolling()
@@ -501,6 +540,9 @@ class PlayerViewModel(
                     addedAtMs = now,
                 )
                 savedTrackById[trackId] = savedTrack
+                fallbackStreamsByTrackId[trackId] = result.audio
+                streamAttemptByTrackId[trackId] = 0
+                YouTubeStreamHeaderRegistry.update(userAgent = result.best.userAgent)
 
                 val track = Track(
                     id = trackId,

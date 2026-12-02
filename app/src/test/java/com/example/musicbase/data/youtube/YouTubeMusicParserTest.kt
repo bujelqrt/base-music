@@ -105,6 +105,37 @@ class YouTubeMusicParserTest {
     }
 
     @Test
+    fun selectAudioStreams_skipsUnsupportedDolbyAndManifestsAndAllowsProgressiveFallback() {
+        val raw = listOf(
+            RawAudioFormat(
+                url = "https://manifest.googlevideo.com/api/manifest/hls_playlist/foo.m3u8",
+                mimeType = "audio/mp4; codecs=\"mp4a.40.2\"",
+                bitrate = 256_000L,
+            ),
+            RawAudioFormat(
+                url = "https://example.com/dolby-ec3",
+                mimeType = "audio/mp4; codecs=\"ec-3\"",
+                bitrate = 384_000L,
+            ),
+            RawAudioFormat(
+                url = "https://example.com/progressive-18",
+                mimeType = "video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"",
+                bitrate = 500_000L,
+            ),
+            RawAudioFormat(
+                url = "https://example.com/opus-128",
+                mimeType = "audio/webm; codecs=\"opus\"",
+                bitrate = 128_000L,
+            ),
+        )
+
+        val streams = YouTubeMusicParser.selectAudioStreams(raw)
+        assertEquals(2, streams.size)
+        assertEquals("https://example.com/opus-128", streams[0].url)
+        assertEquals("https://example.com/progressive-18", streams[1].url)
+    }
+
+    @Test
     fun selectAudioStreams_returnsEmptyListWhenAllUrlsMissing() {
         val raw = listOf(
             RawAudioFormat(

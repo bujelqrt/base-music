@@ -59,7 +59,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -77,6 +76,7 @@ import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import com.example.musicbase.R
 import com.example.musicbase.data.library.SavedTrack
+import com.example.musicbase.data.lyrics.LyricsParser
 import com.example.musicbase.data.youtube.YouTubeHomeSection
 import com.example.musicbase.data.youtube.YouTubeMusicParser
 import com.example.musicbase.data.youtube.YouTubeSearchItem
@@ -139,7 +139,6 @@ fun LibraryScreen(
     onRemoveTrackFromPlaylist: (playlistId: String, videoId: String) -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
-    onToggleShuffle: () -> Unit,
     onOpenNowPlaying: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
@@ -156,7 +155,7 @@ fun LibraryScreen(
     }
 
     val activeTrack = uiState.currentTrack
-    val bottomScrollPadding = if (activeTrack != null) 224.dp else 108.dp
+    val bottomScrollPadding = if (activeTrack != null) 176.dp else 104.dp
     val backgroundColor = MaterialTheme.colorScheme.background
 
     // Ambient warm top glow on Beranda matching the active track / hero cover
@@ -332,29 +331,30 @@ fun LibraryScreen(
                 }
             }
 
-            // Soft bottom scrim smoothly scales height with the continuous morph
+            // Deep smooth bottom scrim so floating liquid glass stays crisp & legible over artwork
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .height(
                         if (activeTrack != null) {
-                            lerp(210.dp, 108.dp, safeMorph)
+                            lerp(182.dp, 114.dp, safeMorph)
                         } else {
-                            lerp(112.dp, 100.dp, safeMorph)
+                            lerp(112.dp, 102.dp, safeMorph)
                         },
                     )
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                backgroundColor.copy(alpha = 0.65f),
+                            colorStops = arrayOf(
+                                0.0f to Color.Transparent,
+                                0.52f to backgroundColor.copy(alpha = 0.62f),
+                                1.0f to backgroundColor.copy(alpha = 0.92f),
                             ),
                         ),
                     ),
             )
 
-            // Continuous Spring Morphing Floating Liquid Glass Dock
+            // Continuous Spring Morphing Floating Liquid Glass Dock (clean: MiniPlayer + NavBar only)
             BoxWithConstraints(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -370,10 +370,8 @@ fun LibraryScreen(
                     .coerceAtLeast(160.dp)
                 val miniWidth = lerp(totalWidth, miniTargetCollapsedWidth, safeMorph)
                 val miniBottomPad = lerp(74.dp, 0.dp, safeMorph)
-                val shuffleBottomPad = lerp(148.dp, 8.dp, safeMorph)
-                val shuffleAlpha = (1f - safeMorph * 1.7f).coerceIn(0f, 1f)
                 val dockHeight = if (activeTrack != null) {
-                    lerp(194.dp, collapsedCircleSize, safeMorph)
+                    lerp(138.dp, collapsedCircleSize, safeMorph)
                 } else {
                     lerp(64.dp, collapsedCircleSize, safeMorph)
                 }
@@ -383,31 +381,6 @@ fun LibraryScreen(
                         .fillMaxWidth()
                         .height(dockHeight),
                 ) {
-                    if (activeTrack != null && shuffleAlpha > 0.02f) {
-                        FloatingGlassCircleButton(
-                            backdrop = contentBackdrop,
-                            iconRes = R.drawable.ic_shuffle,
-                            contentDescription = stringResource(
-                                if (uiState.isShuffleEnabled) {
-                                    R.string.cd_shuffle_on
-                                } else {
-                                    R.string.cd_shuffle_off
-                                },
-                            ),
-                            isActive = uiState.isShuffleEnabled,
-                            onClick = onToggleShuffle,
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(bottom = shuffleBottomPad)
-                                .graphicsLayer {
-                                    alpha = shuffleAlpha
-                                    val s = 0.65f + 0.35f * shuffleAlpha
-                                    scaleX = s
-                                    scaleY = s
-                                },
-                        )
-                    }
-
                     if (activeTrack != null) {
                         FloatingLiquidGlassMiniPlayer(
                             backdrop = contentBackdrop,
@@ -502,16 +475,19 @@ private fun HomeTabContent(
     }
 
     val quickSix = combinedQuickItems.take(6)
-    val speedDialNine = remember(uiState.homeSections, combinedQuickItems) {
-        val firstSectionItems = uiState.homeSections.firstOrNull()?.items.orEmpty()
-        if (firstSectionItems.size >= 9) {
-            firstSectionItems.take(9)
+    val speedDialNine = remember(uiState.selectedMoodId, uiState.homeSections, quickSix, combinedQuickItems) {
+        val quickIds = quickSix.map { it.videoId }.toSet()
+        if (uiState.selectedMoodId != "all") {
+            // When user picks a mood chip, prioritize that mood's tracks in Speed dial
+            uiState.homeSections.firstOrNull()?.items.orEmpty().take(9)
         } else {
-            val seen = HashSet<String>()
-            buildList {
-                firstSectionItems.forEach { if (seen.add(it.videoId)) add(it) }
-                combinedQuickItems.forEach { if (seen.add(it.videoId)) add(it) }
-            }.take(9)
+            // Strictly exclude quickSix tracks so Home NEVER repeats the same songs twice
+            val distinct = combinedQuickItems.filter { it.videoId !in quickIds }
+            if (distinct.size >= 9) {
+                distinct.take(9)
+            } else {
+                distinct
+            }
         }
     }
 
@@ -619,7 +595,7 @@ private fun HomeTabContent(
                             }
                         }
                     }
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(18.dp))
                 }
             }
 
@@ -639,7 +615,7 @@ private fun HomeTabContent(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(16.dp))
             }
 
             if (uiState.isLoadingHome) {
@@ -864,7 +840,7 @@ private fun QuickGlassTrackCard(
             }
         }
         Text(
-            text = item.title,
+            text = cleanHomeDisplayTitle(item.title, item.artist),
             fontSize = 13.sp,
             lineHeight = 16.sp,
             fontWeight = FontWeight.SemiBold,
@@ -951,7 +927,7 @@ private fun SpeedDialGridTile(
         }
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = item.title,
+            text = cleanHomeDisplayTitle(item.title, item.artist),
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
             color = if (isActive) MaterialTheme.colorScheme.primary else Color.White,
@@ -959,6 +935,11 @@ private fun SpeedDialGridTile(
             overflow = TextOverflow.Ellipsis,
         )
     }
+}
+
+private fun cleanHomeDisplayTitle(rawTitle: String, rawArtist: String): String {
+    val (cleaned, _) = LyricsParser.cleanQueryMetadata(rawTitle, rawArtist)
+    return cleaned.ifBlank { rawTitle.trim() }
 }
 
 @Composable
@@ -980,7 +961,7 @@ private fun HomeCarouselSection(
             ) { item ->
                 val trackId = YouTubeMusicParser.toStableNegativeTrackId(item.videoId)
                 TrackSquareCard(
-                    title = item.title,
+                    title = cleanHomeDisplayTitle(item.title, item.artist),
                     subtitle = item.artist,
                     artworkUri = Uri.parse(item.thumbnailUrl),
                     isActive = activeTrackId == trackId,

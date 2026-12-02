@@ -82,16 +82,29 @@ object YouTubeMusicParser {
         }
     }
 
-    fun selectAudioStreams(rawFormats: List<RawAudioFormat>): List<YouTubeAudioStream> {
+    fun selectAudioStreams(
+        rawFormats: List<RawAudioFormat>,
+        userAgent: String = YouTubeMusicClient.USER_AGENT,
+        clientTag: String = "VISIONOS",
+    ): List<YouTubeAudioStream> {
         return rawFormats
             .asSequence()
-            .filter { it.mimeType.startsWith("audio/") && it.url.isNotBlank() }
+            .filter { format ->
+                val url = format.url.trim()
+                val mimeLower = format.mimeType.lowercase(Locale.US)
+                val isSupportedAudio = mimeLower.startsWith("audio/") && !isUnsupportedAudioCodec(mimeLower)
+                val isProgressiveFallback = mimeLower.startsWith("video/mp4") && mimeLower.contains("mp4a")
+                url.isNotEmpty() &&
+                    !isManifestUrl(url) &&
+                    (isSupportedAudio || isProgressiveFallback)
+            }
             .map { format ->
+                val mimeLower = format.mimeType.lowercase(Locale.US)
                 val mime = format.mimeType.substringBefore(';').trim()
-                val ext = if (format.mimeType.contains("webm", ignoreCase = true)) "opus" else "m4a"
+                val ext = if (mimeLower.contains("webm")) "opus" else "m4a"
                 val kbps = computeBitrateKbps(format.audioBitrate, format.bitrate)
                 val bytes = (format.contentLength ?: 0L).coerceAtLeast(0L)
-                YouTubeAudioStream(
+                val stream = YouTubeAudioStream(
                     quality = "${kbps}kbps",
                     ext = ext,
                     mime = mime,
@@ -99,13 +112,38 @@ object YouTubeMusicParser {
                     url = format.url.trim(),
                     bitrateKbps = kbps,
                     bytes = bytes,
+                    userAgent = userAgent,
+                    clientTag = clientTag,
                 )
+                stream to codecPriorityScore(mimeLower, kbps)
             }
-            .sortedByDescending { stream ->
-                val mp4Bonus = if (stream.mime == "audio/mp4") 1_000_000 else 0
-                mp4Bonus + stream.bitrateKbps
-            }
+            .sortedByDescending { (_, score) -> score }
+            .map { (stream, _) -> stream }
             .toList()
+    }
+
+    private fun isManifestUrl(url: String): Boolean {
+        val lower = url.lowercase(Locale.US)
+        return lower.contains(".m3u8") || lower.contains("manifest.googlevideo.com")
+    }
+
+    private fun isUnsupportedAudioCodec(mimeLower: String): Boolean {
+        return mimeLower.contains("ec-3") ||
+            mimeLower.contains("ac-3") ||
+            mimeLower.contains("ac-4") ||
+            mimeLower.contains("dtsc") ||
+            mimeLower.contains("flac")
+    }
+
+    private fun codecPriorityScore(mimeLower: String, bitrateKbps: Int): Int {
+        val tierBonus = when {
+            mimeLower.startsWith("audio/mp4") && mimeLower.contains("mp4a") -> 3_000_000
+            mimeLower.startsWith("audio/mp4") -> 2_500_000
+            mimeLower.startsWith("audio/webm") && mimeLower.contains("opus") -> 2_000_000
+            mimeLower.startsWith("audio/") -> 1_000_000
+            else -> 100_000 // progressive video/mp4 (e.g. itag 18) last-resort fallback
+        }
+        return tierBonus + bitrateKbps
     }
 
     /**
