@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="screen_library">Pustaka</string>
+    <string name="screen_library">Koleksi Kamu</string>
     <string name="screen_now_playing">Sedang Diputar</string>
     <string name="screen_settings">Pengaturan</string>
 
     <string name="nav_home">Beranda</string>
     <string name="nav_search">Cari</string>
-    <string name="nav_library">Pustaka</string>
+    <string name="nav_library">Koleksi</string>
 
     <string name="greeting_morning">Selamat pagi</string>
     <string name="greeting_afternoon">Selamat siang</string>
@@ -16,11 +16,7 @@
     <string name="home_search_hint">Cari lagu, artis, atau tautan YouTube</string>
     <string name="home_loading">Memuat rekomendasi musik…</string>
     <string name="home_error_load">Gagal memuat beranda musik. Periksa koneksi internet lalu coba lagi.</string>
-    <string name="home_section_local">Musik di perangkat</string>
     <string name="home_section_recent">Baru diputar</string>
-    <string name="home_see_all">Lihat semua</string>
-    <string name="home_local_banner_title">Tampilkan musik lokal di Beranda</string>
-    <string name="home_local_banner_body">Izinkan akses audio agar lagu yang tersimpan di HP juga muncul di sini.</string>
 
     <string name="mood_all">Semua</string>
     <string name="mood_pop_id">Pop Indonesia</string>
@@ -36,17 +32,30 @@
     <string name="search_empty_results">Tidak ada lagu yang cocok. Coba kata kunci lain.</string>
     <string name="cd_clear_search">Hapus pencarian</string>
 
-    <string name="loading_library">Memuat daftar musik…</string>
-    <string name="empty_library_title">Belum ada lagu lokal</string>
-    <string name="empty_library_body">Tambahkan file audio ke penyimpanan perangkat lalu ketuk Muat ulang.</string>
-    <string name="action_reload">Muat ulang</string>
+    <string name="koleksi_filter_all">Semua</string>
+    <string name="koleksi_filter_playlists">Playlist</string>
+    <string name="koleksi_filter_artists">Artis</string>
+    <string name="koleksi_filter_recent">Baru diputar</string>
+    <string name="koleksi_sort_recent">Urut: Terbaru</string>
+    <string name="koleksi_sort_az">Urut: A–Z</string>
+    <string name="koleksi_liked_title">Lagu yang Disukai</string>
+    <string name="koleksi_playlist_subtitle">Playlist · %1$d lagu</string>
+    <string name="koleksi_artist_subtitle">Artis · %1$d lagu</string>
+    <string name="koleksi_section_artists">Artis yang sering diputar</string>
+    <string name="koleksi_section_recent">Baru diputar</string>
+    <string name="koleksi_create_playlist">Buat playlist</string>
+    <string name="koleksi_create_playlist_hint">Nama playlist baru</string>
+    <string name="koleksi_add_to_playlist">Tambah ke playlist</string>
+    <string name="koleksi_no_playlists_hint">Belum ada playlist. Buat playlist pertamamu sekarang.</string>
+    <string name="koleksi_playlist_empty">Belum ada lagu di playlist ini.</string>
+    <string name="koleksi_liked_empty">Ketuk ikon hati pada lagu untuk menyimpannya di sini.</string>
+    <string name="koleksi_delete_playlist_title">Hapus playlist?</string>
+    <string name="koleksi_delete_playlist_body">Playlist \"%1$s\" akan dihapus dari Koleksi Kamu.</string>
+    <string name="koleksi_play_all">Putar</string>
+    <string name="action_create">Buat</string>
+    <string name="action_cancel">Batal</string>
+    <string name="action_delete">Hapus</string>
     <string name="action_retry">Coba lagi</string>
-    <string name="error_load_library">Gagal membaca pustaka musik lokal.</string>
-
-    <string name="permission_title">Izin akses audio lokal</string>
-    <string name="permission_body">Berikan izin membaca audio lokal untuk menampilkan dan memutar lagu yang tersimpan di perangkat ini. Izin notifikasi pada Android 13 ke atas digunakan untuk kontrol pemutaran di layar kunci.</string>
-    <string name="permission_grant">Berikan izin</string>
-    <string name="permission_open_settings">Buka pengaturan aplikasi</string>
 
     <string name="unknown_title">Tanpa judul</string>
     <string name="unknown_artist">Artis tidak diketahui</string>
@@ -66,11 +75,17 @@
     <string name="cd_repeat_all">Ulang semua lagu</string>
     <string name="cd_repeat_one">Ulang satu lagu</string>
     <string name="cd_mini_player">Buka layar Sedang Diputar</string>
+    <string name="cd_like_track">Sukai lagu</string>
+    <string name="cd_unlike_track">Hapus dari disukai</string>
+    <string name="cd_create_playlist">Buat playlist baru</string>
+    <string name="cd_add_to_playlist">Tambahkan ke playlist</string>
+    <string name="cd_toggle_grid">Ubah ke tampilan kotak</string>
+    <string name="cd_toggle_list">Ubah ke tampilan daftar</string>
+    <string name="cd_delete_playlist">Hapus playlist</string>
+    <string name="cd_remove_track">Hapus lagu dari playlist</string>
 
     <string name="youtube_input_label">Cari lagu atau tempel tautan YouTube</string>
     <string name="youtube_input_placeholder">Judul lagu, artis, atau URL YouTube</string>
-    <string name="youtube_loading">Memuat stream audio…</string>
-    <string name="youtube_recent_header">Riwayat putar YouTube</string>
     <string name="youtube_error_empty_input">Masukkan judul lagu atau tautan YouTube terlebih dahulu.</string>
     <string name="youtube_error_generic">Gagal memuat audio dari YouTube.</string>
     <string name="youtube_error_playback">Gagal memutar stream audio YouTube. Ketuk ulang lagu untuk memperbarui tautan.</string>

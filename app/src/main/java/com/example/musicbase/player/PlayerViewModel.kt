@@ -15,14 +15,20 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.example.musicbase.R
-import com.example.musicbase.data.MusicRepository
 import com.example.musicbase.data.Track
+import com.example.musicbase.data.library.SavedArtist
+import com.example.musicbase.data.library.SavedTrack
+import com.example.musicbase.data.library.UserLibraryLogic
+import com.example.musicbase.data.library.UserLibrarySnapshot
+import com.example.musicbase.data.library.UserLibraryStore
+import com.example.musicbase.data.library.UserPlaylist
 import com.example.musicbase.data.youtube.YouTubeHomeSection
 import com.example.musicbase.data.youtube.YouTubeMusicClient
 import com.example.musicbase.data.youtube.YouTubeMusicParser
 import com.example.musicbase.data.youtube.YouTubeSearchItem
 import com.google.common.util.concurrent.ListenableFuture
 import java.util.Locale
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -34,9 +40,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 data class PlayerUiState(
-    val tracks: List<Track> = emptyList(),
-    val isLoading: Boolean = false,
-    val errorMessage: String? = null,
     val homeSections: List<YouTubeHomeSection> = emptyList(),
     val isLoadingHome: Boolean = false,
     val homeErrorMessage: String? = null,
@@ -47,6 +50,12 @@ data class PlayerUiState(
     val resolvingVideoId: String? = null,
     val onlineTracks: List<Track> = emptyList(),
     val onlineQualityByTrackId: Map<Long, String> = emptyMap(),
+    val likedTracks: List<SavedTrack> = emptyList(),
+    val playlists: List<UserPlaylist> = emptyList(),
+    val recentTracks: List<SavedTrack> = emptyList(),
+    val savedArtists: List<SavedArtist> = emptyList(),
+    val currentSavedTrack: SavedTrack? = null,
+    val isCurrentTrackLiked: Boolean = false,
     val isSearchingOnline: Boolean = false,
     val onlineErrorMessage: String? = null,
     val currentTrack: Track? = null,
@@ -59,8 +68,8 @@ data class PlayerUiState(
 
 class PlayerViewModel(
     private val appContext: Context,
-    private val musicRepository: MusicRepository,
     private val youTubeMusicClient: YouTubeMusicClient,
+    private val userLibraryStore: UserLibraryStore,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(PlayerUiState())
@@ -68,7 +77,6 @@ class PlayerViewModel(
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
-    private var pendingPlayIndex: Int? = null
     private var pendingPlayOnlineIndex: Int? = null
     private var isNowPlayingVisible: Boolean = false
     private var positionPollingJob: Job? = null
@@ -76,6 +84,7 @@ class PlayerViewModel(
     private var searchCatalogJob: Job? = null
     private var searchOnlineJob: Job? = null
     private var defaultHomeCache: List<YouTubeHomeSection> = emptyList()
+    private val savedTrackById = HashMap<Long, SavedTrack>()
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -109,14 +118,11 @@ class PlayerViewModel(
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            val activeId = _uiState.value.currentTrack?.id
-            if (activeId != null && activeId < 0L) {
-                _uiState.update {
-                    it.copy(
-                        isPlaying = false,
-                        onlineErrorMessage = appContext.getString(R.string.youtube_error_playback),
-                    )
-                }
+            _uiState.update {
+                it.copy(
+                    isPlaying = false,
+                    onlineErrorMessage = appContext.getString(R.string.youtube_error_playback),
+                )
             }
             updatePositionPolling()
         }
@@ -124,6 +130,120 @@ class PlayerViewModel(
 
     init {
         connectToService()
+        loadUserLibrary()
+    }
+
+    private fun loadUserLibrary() {
+        viewModelScope.launch {
+            val snapshot = userLibraryStore.load()
+            indexSavedTracks(snapshot)
+            applyLibrarySnapshot(snapshot)
+        }
+    }
+
+    private fun indexSavedTracks(snapshot: UserLibrarySnapshot) {
+        snapshot.likedTracks.forEach { saved ->
+            savedTrackById[YouTubeMusicParser.toStableNegativeTrackId(saved.videoId)] = saved
+        }
+        snapshot.recentTracks.forEach { saved ->
+            savedTrackById[YouTubeMusicParser.toStableNegativeTrackId(saved.videoId)] = saved
+        }
+        snapshot.playlists.forEach { playlist ->
+            playlist.tracks.forEach { saved ->
+                savedTrackById[YouTubeMusicParser.toStableNegativeTrackId(saved.videoId)] = saved
+            }
+        }
+    }
+
+    private fun applyLibrarySnapshot(snapshot: UserLibrarySnapshot) {
+        val artists = UserLibraryLogic.extractDistinctArtists(snapshot)
+        _uiState.update { state ->
+            val currentSaved = state.currentTrack?.let { savedTrackById[it.id] } ?: state.currentSavedTrack
+            val isLiked = currentSaved != null && snapshot.likedTracks.any { it.videoId == currentSaved.videoId }
+            state.copy(
+                likedTracks = snapshot.likedTracks,
+                playlists = snapshot.playlists,
+                recentTracks = snapshot.recentTracks,
+                savedArtists = artists,
+                currentSavedTrack = currentSaved,
+                isCurrentTrackLiked = isLiked,
+            )
+        }
+    }
+
+    private fun persistLibrary(transform: (UserLibrarySnapshot) -> UserLibrarySnapshot) {
+        val currentState = _uiState.value
+        val before = UserLibrarySnapshot(
+            likedTracks = currentState.likedTracks,
+            playlists = currentState.playlists,
+            recentTracks = currentState.recentTracks,
+        )
+        val after = transform(before)
+        indexSavedTracks(after)
+        applyLibrarySnapshot(after)
+        viewModelScope.launch {
+            userLibraryStore.save(after)
+        }
+    }
+
+    fun toggleLikeCurrentTrack() {
+        val saved = _uiState.value.currentSavedTrack ?: return
+        toggleLikeSavedTrack(saved)
+    }
+
+    fun toggleLikeSavedTrack(track: SavedTrack) {
+        val now = System.currentTimeMillis()
+        persistLibrary { snapshot ->
+            snapshot.copy(
+                likedTracks = UserLibraryLogic.toggleLiked(snapshot.likedTracks, track, now),
+            )
+        }
+    }
+
+    fun createPlaylist(name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val id = UUID.randomUUID().toString()
+        persistLibrary { snapshot ->
+            snapshot.copy(
+                playlists = UserLibraryLogic.createPlaylist(snapshot.playlists, trimmed, id, now),
+            )
+        }
+    }
+
+    fun deletePlaylist(playlistId: String) {
+        persistLibrary { snapshot ->
+            snapshot.copy(
+                playlists = UserLibraryLogic.deletePlaylist(snapshot.playlists, playlistId),
+            )
+        }
+    }
+
+    fun addTrackToPlaylist(playlistId: String, track: SavedTrack) {
+        val now = System.currentTimeMillis()
+        persistLibrary { snapshot ->
+            snapshot.copy(
+                playlists = UserLibraryLogic.addTrackToPlaylist(snapshot.playlists, playlistId, track, now),
+            )
+        }
+    }
+
+    fun addCurrentTrackToPlaylist(playlistId: String) {
+        val saved = _uiState.value.currentSavedTrack ?: return
+        addTrackToPlaylist(playlistId, saved)
+    }
+
+    fun removeTrackFromPlaylist(playlistId: String, videoId: String) {
+        persistLibrary { snapshot ->
+            snapshot.copy(
+                playlists = UserLibraryLogic.removeTrackFromPlaylist(snapshot.playlists, playlistId, videoId),
+            )
+        }
+    }
+
+    fun playSavedTrack(track: SavedTrack) {
+        resolveAndPlayOnline(queryOrUrl = track.videoId, targetVideoId = track.videoId)
     }
 
     private fun connectToService() {
@@ -146,14 +266,9 @@ class PlayerViewModel(
                 updatePositionPolling()
 
                 val queuedOnlineIndex = pendingPlayOnlineIndex
-                val queuedIndex = pendingPlayIndex
                 if (queuedOnlineIndex != null) {
                     pendingPlayOnlineIndex = null
-                    pendingPlayIndex = null
                     playOnlineFromList(queuedOnlineIndex)
-                } else if (queuedIndex != null) {
-                    pendingPlayIndex = null
-                    playFromList(queuedIndex)
                 }
             },
             ContextCompat.getMainExecutor(appContext),
@@ -331,43 +446,6 @@ class PlayerViewModel(
         resolveAndPlayOnline(queryOrUrl = item.videoId, targetVideoId = item.videoId)
     }
 
-    fun loadTracks() {
-        if (_uiState.value.isLoading) return
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            try {
-                val loaded = musicRepository.loadTracks()
-                _uiState.update { state ->
-                    state.copy(
-                        tracks = loaded,
-                        isLoading = false,
-                        errorMessage = null,
-                    )
-                }
-                syncFromController()
-            } catch (_: Exception) {
-                _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        errorMessage = appContext.getString(R.string.error_load_library),
-                    )
-                }
-            }
-        }
-    }
-
-    fun playFromList(index: Int) {
-        val tracks = _uiState.value.tracks
-        if (index !in tracks.indices) return
-        val mediaController = controller
-        if (mediaController == null) {
-            pendingPlayIndex = index
-            pendingPlayOnlineIndex = null
-            return
-        }
-        playTracks(mediaController, tracks, index)
-    }
-
     fun resolveAndPlayOnline(queryOrUrl: String, targetVideoId: String? = null) {
         val trimmed = queryOrUrl.trim()
         if (trimmed.isEmpty()) {
@@ -389,6 +467,17 @@ class PlayerViewModel(
             try {
                 val result = youTubeMusicClient.resolve(trimmed)
                 val trackId = YouTubeMusicParser.toStableNegativeTrackId(result.id)
+                val now = System.currentTimeMillis()
+                val savedTrack = SavedTrack(
+                    videoId = result.id,
+                    title = result.title,
+                    artist = result.artist,
+                    durationSec = result.durationSec,
+                    thumbnailUrl = result.thumbnail,
+                    addedAtMs = now,
+                )
+                savedTrackById[trackId] = savedTrack
+
                 val track = Track(
                     id = trackId,
                     title = result.title,
@@ -418,11 +507,20 @@ class PlayerViewModel(
                     state.copy(
                         onlineTracks = updatedList,
                         onlineQualityByTrackId = state.onlineQualityByTrackId + (trackId to qualityBadge),
+                        currentSavedTrack = savedTrack,
+                        isCurrentTrackLiked = state.likedTracks.any { it.videoId == savedTrack.videoId },
                         isSearchingOnline = false,
                         resolvingVideoId = null,
                         onlineErrorMessage = null,
                     )
                 }
+
+                persistLibrary { snapshot ->
+                    snapshot.copy(
+                        recentTracks = UserLibraryLogic.recordRecent(snapshot.recentTracks, savedTrack, now),
+                    )
+                }
+
                 playOnlineFromList(0)
             } catch (e: CancellationException) {
                 throw e
@@ -445,7 +543,6 @@ class PlayerViewModel(
         val mediaController = controller
         if (mediaController == null) {
             pendingPlayOnlineIndex = index
-            pendingPlayIndex = null
             return
         }
         _uiState.update { it.copy(onlineErrorMessage = null) }
@@ -565,9 +662,13 @@ class PlayerViewModel(
         val duration = resolveDuration(mediaController, currentTrack)
         val position = mediaController.currentPosition.coerceAtLeast(0L)
 
-        _uiState.update {
-            it.copy(
+        _uiState.update { state ->
+            val currentSaved = currentTrack?.let { savedTrackById[it.id] }
+            val isLiked = currentSaved != null && state.likedTracks.any { it.videoId == currentSaved.videoId }
+            state.copy(
                 currentTrack = currentTrack,
+                currentSavedTrack = currentSaved,
+                isCurrentTrackLiked = isLiked,
                 isPlaying = mediaController.isPlaying,
                 positionMs = position,
                 durationMs = duration,
@@ -581,7 +682,6 @@ class PlayerViewModel(
         if (mediaItem == null) return null
         val id = mediaItem.mediaId.toLongOrNull()
         if (id != null) {
-            _uiState.value.tracks.firstOrNull { it.id == id }?.let { return it }
             _uiState.value.onlineTracks.firstOrNull { it.id == id }?.let { return it }
         }
         val metadata = mediaItem.mediaMetadata
@@ -625,16 +725,16 @@ class PlayerViewModel(
     companion object {
         fun provideFactory(
             appContext: Context,
-            musicRepository: MusicRepository,
             youTubeMusicClient: YouTubeMusicClient,
+            userLibraryStore: UserLibraryStore,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 if (modelClass.isAssignableFrom(PlayerViewModel::class.java)) {
                     return PlayerViewModel(
                         appContext = appContext.applicationContext,
-                        musicRepository = musicRepository,
                         youTubeMusicClient = youTubeMusicClient,
+                        userLibraryStore = userLibraryStore,
                     ) as T
                 }
                 throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")

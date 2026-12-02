@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -53,6 +54,9 @@ fun NowPlayingScreen(
     uiState: PlayerUiState,
     onVisibilityChanged: (Boolean) -> Unit,
     onNavigateBack: () -> Unit,
+    onToggleLike: () -> Unit,
+    onAddCurrentTrackToPlaylist: (String) -> Unit,
+    onCreatePlaylist: (String) -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
@@ -61,6 +65,19 @@ fun NowPlayingScreen(
     onCycleRepeat: () -> Unit,
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
+    var showAddToPlaylist by rememberSaveable { mutableStateOf(false) }
+
+    if (showAddToPlaylist && uiState.currentSavedTrack != null) {
+        AddToPlaylistDialog(
+            playlists = uiState.playlists,
+            onSelectPlaylist = { playlistId ->
+                onAddCurrentTrackToPlaylist(playlistId)
+                showAddToPlaylist = false
+            },
+            onCreateNewPlaylist = onCreatePlaylist,
+            onDismiss = { showAddToPlaylist = false },
+        )
+    }
 
     DisposableEffect(lifecycleOwner) {
         onVisibilityChanged(true)
@@ -156,23 +173,67 @@ fun NowPlayingScreen(
 
             Spacer(modifier = Modifier.height(28.dp))
 
-            Text(
-                text = track.title,
-                style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.onBackground,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = track.artist,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = track.title,
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = track.artist,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (uiState.currentSavedTrack != null) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    IconButton(
+                        onClick = onToggleLike,
+                        modifier = Modifier.size(44.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(
+                                if (uiState.isCurrentTrackLiked) {
+                                    R.drawable.ic_favorite
+                                } else {
+                                    R.drawable.ic_favorite_border
+                                },
+                            ),
+                            contentDescription = stringResource(
+                                if (uiState.isCurrentTrackLiked) {
+                                    R.string.cd_unlike_track
+                                } else {
+                                    R.string.cd_like_track
+                                },
+                            ),
+                            tint = if (uiState.isCurrentTrackLiked) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onBackground
+                            },
+                        )
+                    }
+                    IconButton(
+                        onClick = { showAddToPlaylist = true },
+                        modifier = Modifier.size(44.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_playlist_add),
+                            contentDescription = stringResource(R.string.cd_add_to_playlist),
+                            tint = MaterialTheme.colorScheme.onBackground,
+                        )
+                    }
+                }
+            }
 
             Spacer(modifier = Modifier.height(24.dp))
 

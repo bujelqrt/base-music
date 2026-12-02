@@ -1,6 +1,13 @@
 package com.example.musicbase.ui
 
 import android.net.Uri
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -20,7 +27,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -34,24 +40,27 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -61,12 +70,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.musicbase.R
-import com.example.musicbase.data.Track
+import com.example.musicbase.data.library.SavedTrack
 import com.example.musicbase.data.youtube.YouTubeHomeSection
 import com.example.musicbase.data.youtube.YouTubeMusicParser
 import com.example.musicbase.data.youtube.YouTubeSearchItem
 import com.example.musicbase.player.PlayerUiState
-import com.example.musicbase.player.formatDuration
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import java.util.Calendar
 
 private data class MoodChipItem(
@@ -109,17 +119,18 @@ private val NavDestinations = listOf(
 @Composable
 fun LibraryScreen(
     uiState: PlayerUiState,
-    hasAudioPermission: Boolean,
-    onRequestPermissions: () -> Unit,
-    onOpenAppSettings: () -> Unit,
-    onReloadTracks: () -> Unit,
     onRetryHome: () -> Unit,
     onSelectMood: (moodId: String, moodTitle: String, query: String?) -> Unit,
-    onTrackClick: (Int) -> Unit,
     onSearchCatalog: (String) -> Unit,
     onClearSearch: () -> Unit,
     onYouTubeItemClick: (YouTubeSearchItem) -> Unit,
-    onOnlineTrackClick: (Int) -> Unit,
+    onPlaySavedTrack: (SavedTrack) -> Unit,
+    onToggleLikeCurrent: () -> Unit,
+    onToggleLikeSavedTrack: (SavedTrack) -> Unit,
+    onCreatePlaylist: (String) -> Unit,
+    onDeletePlaylist: (String) -> Unit,
+    onAddTrackToPlaylist: (playlistId: String, track: SavedTrack) -> Unit,
+    onRemoveTrackFromPlaylist: (playlistId: String, videoId: String) -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
     onToggleShuffle: () -> Unit,
@@ -128,18 +139,55 @@ fun LibraryScreen(
 ) {
     var selectedNav by rememberSaveable { mutableIntStateOf(0) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    var isNavCollapsed by rememberSaveable { mutableStateOf(false) }
+    var showCreatePlaylistDialog by rememberSaveable { mutableStateOf(false) }
+
+    if (showCreatePlaylistDialog) {
+        CreatePlaylistDialog(
+            onConfirm = onCreatePlaylist,
+            onDismiss = { showCreatePlaylistDialog = false },
+        )
+    }
 
     val topBarTitle = when (selectedNav) {
         0 -> greetingText()
         1 -> stringResource(R.string.nav_search)
-        else -> stringResource(R.string.nav_library)
+        else -> stringResource(R.string.screen_library)
     }
 
     val activeTrack = uiState.currentTrack
     val bottomScrollPadding = if (activeTrack != null) 224.dp else 108.dp
+    val backgroundColor = MaterialTheme.colorScheme.background
+    val contentBackdrop = rememberLayerBackdrop {
+        drawRect(backgroundColor)
+        drawContent()
+    }
+
+    val nestedScrollConnection = remember {
+        var scrollAccumulator = 0f
+        val thresholdPx = 48f
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                val dy = available.y
+                if (dy == 0f) return Offset.Zero
+                if ((scrollAccumulator > 0f && dy < 0f) || (scrollAccumulator < 0f && dy > 0f)) {
+                    scrollAccumulator = 0f
+                }
+                scrollAccumulator += dy
+                if (scrollAccumulator < -thresholdPx && !isNavCollapsed) {
+                    isNavCollapsed = true
+                    scrollAccumulator = 0f
+                } else if (scrollAccumulator > thresholdPx && isNavCollapsed) {
+                    isNavCollapsed = false
+                    scrollAccumulator = 0f
+                }
+                return Offset.Zero
+            }
+        }
+    }
 
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = backgroundColor,
         topBar = {
             TopAppBar(
                 title = {
@@ -150,6 +198,18 @@ fun LibraryScreen(
                     )
                 },
                 actions = {
+                    if (selectedNav == 2) {
+                        IconButton(
+                            onClick = { showCreatePlaylistDialog = true },
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_add),
+                                contentDescription = stringResource(R.string.cd_create_playlist),
+                                tint = MaterialTheme.colorScheme.onBackground,
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = onOpenSettings,
                         modifier = Modifier.size(48.dp),
@@ -162,7 +222,7 @@ fun LibraryScreen(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
+                    containerColor = backgroundColor,
                 ),
             )
         },
@@ -172,113 +232,179 @@ fun LibraryScreen(
                 .fillMaxSize()
                 .padding(top = innerPadding.calculateTopPadding()),
         ) {
-            when (selectedNav) {
-                0 -> HomeTabContent(
-                    uiState = uiState,
-                    hasAudioPermission = hasAudioPermission,
-                    bottomContentPadding = bottomScrollPadding,
-                    onOpenSearchTab = { selectedNav = 1 },
-                    onOpenLibraryTab = { selectedNav = 2 },
-                    onRequestPermissions = onRequestPermissions,
-                    onRetryHome = onRetryHome,
-                    onSelectMood = onSelectMood,
-                    onLocalTrackClick = onTrackClick,
-                    onOnlineTrackClick = onOnlineTrackClick,
-                    onYouTubeItemClick = onYouTubeItemClick,
-                )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(nestedScrollConnection)
+                    .layerBackdrop(contentBackdrop),
+            ) {
+                when (selectedNav) {
+                    0 -> HomeTabContent(
+                        uiState = uiState,
+                        bottomContentPadding = bottomScrollPadding,
+                        onOpenSearchTab = {
+                            selectedNav = 1
+                            isNavCollapsed = false
+                        },
+                        onRetryHome = onRetryHome,
+                        onSelectMood = onSelectMood,
+                        onPlaySavedTrack = onPlaySavedTrack,
+                        onYouTubeItemClick = onYouTubeItemClick,
+                    )
 
-                1 -> SearchTabContent(
-                    query = searchQuery,
-                    bottomContentPadding = bottomScrollPadding,
-                    onQueryChange = {
-                        searchQuery = it
-                        if (it.isBlank()) onClearSearch()
-                    },
-                    onSearchSubmit = { onSearchCatalog(searchQuery) },
-                    onGenreClick = { genreQuery ->
-                        searchQuery = genreQuery
-                        onSearchCatalog(genreQuery)
-                    },
-                    onClear = {
-                        searchQuery = ""
-                        onClearSearch()
-                    },
-                    uiState = uiState,
-                    onYouTubeItemClick = onYouTubeItemClick,
-                )
+                    1 -> SearchTabContent(
+                        query = searchQuery,
+                        bottomContentPadding = bottomScrollPadding,
+                        onQueryChange = {
+                            searchQuery = it
+                            if (it.isBlank()) onClearSearch()
+                        },
+                        onSearchSubmit = { onSearchCatalog(searchQuery) },
+                        onGenreClick = { genreQuery ->
+                            searchQuery = genreQuery
+                            onSearchCatalog(genreQuery)
+                        },
+                        onClear = {
+                            searchQuery = ""
+                            onClearSearch()
+                        },
+                        uiState = uiState,
+                        onYouTubeItemClick = onYouTubeItemClick,
+                    )
 
-                else -> PustakaTabContent(
-                    uiState = uiState,
-                    hasAudioPermission = hasAudioPermission,
-                    bottomContentPadding = bottomScrollPadding,
-                    onRequestPermissions = onRequestPermissions,
-                    onOpenAppSettings = onOpenAppSettings,
-                    onReloadTracks = onReloadTracks,
-                    onLocalTrackClick = onTrackClick,
-                    onOnlineTrackClick = onOnlineTrackClick,
-                )
+                    else -> KoleksiTabContent(
+                        uiState = uiState,
+                        bottomContentPadding = bottomScrollPadding,
+                        onPlaySavedTrack = onPlaySavedTrack,
+                        onToggleLikeTrack = onToggleLikeSavedTrack,
+                        onCreatePlaylist = onCreatePlaylist,
+                        onDeletePlaylist = onDeletePlaylist,
+                        onAddTrackToPlaylist = onAddTrackToPlaylist,
+                        onRemoveTrackFromPlaylist = onRemoveTrackFromPlaylist,
+                        onSearchArtist = { artistName ->
+                            searchQuery = artistName
+                            selectedNav = 1
+                            isNavCollapsed = false
+                            onSearchCatalog(artistName)
+                        },
+                        onOpenCreateDialogExternal = { showCreatePlaylistDialog = true },
+                    )
+                }
             }
 
-            // Soft bottom scrim so artwork peeks subtly behind the floating liquid glass dock
+            // Soft bottom scrim so artwork refracts cleanly behind the floating liquid glass dock
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(if (activeTrack != null) 210.dp else 112.dp)
+                    .height(if (!isNavCollapsed && activeTrack != null) 210.dp else 112.dp)
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
                                 Color.Transparent,
-                                MaterialTheme.colorScheme.background.copy(alpha = 0.72f),
+                                backgroundColor.copy(alpha = 0.65f),
                             ),
                         ),
                     ),
             )
 
-            // Floating Liquid Glass Dock: Shuffle button -> MiniPlayer -> Bottom Nav Bar
-            Column(
+            // Floating Liquid Glass Dock with scroll-down collapse morph
+            AnimatedContent(
+                targetState = isNavCollapsed,
+                transitionSpec = {
+                    (fadeIn(tween(220)) + slideInVertically(tween(240)) { it / 4 }) togetherWith
+                        (fadeOut(tween(180)) + slideOutVertically(tween(180)) { it / 4 })
+                },
+                label = "floating_liquid_dock_morph",
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 10.dp),
-            ) {
-                if (activeTrack != null) {
+            ) { collapsed ->
+                if (collapsed) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        val activeDest = NavDestinations[selectedNav.coerceIn(0, NavDestinations.lastIndex)]
                         FloatingGlassCircleButton(
-                            iconRes = R.drawable.ic_shuffle,
-                            contentDescription = stringResource(
-                                if (uiState.isShuffleEnabled) {
-                                    R.string.cd_shuffle_on
-                                } else {
-                                    R.string.cd_shuffle_off
-                                },
-                            ),
-                            isActive = uiState.isShuffleEnabled,
-                            onClick = onToggleShuffle,
+                            backdrop = contentBackdrop,
+                            iconRes = activeDest.iconRes,
+                            contentDescription = stringResource(activeDest.labelRes),
+                            isActive = false,
+                            size = 60.dp,
+                            iconSize = 24.dp,
+                            onClick = { isNavCollapsed = false },
+                        )
+                        if (activeTrack != null) {
+                            FloatingLiquidGlassMiniPlayer(
+                                backdrop = contentBackdrop,
+                                track = activeTrack,
+                                isPlaying = uiState.isPlaying,
+                                isLiked = uiState.isCurrentTrackLiked,
+                                positionMs = uiState.positionMs,
+                                durationMs = uiState.durationMs,
+                                compact = true,
+                                onToggleLike = onToggleLikeCurrent,
+                                onTogglePlayPause = onTogglePlayPause,
+                                onSkipNext = onSkipNext,
+                                onClick = onOpenNowPlaying,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                } else {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        if (activeTrack != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                            ) {
+                                FloatingGlassCircleButton(
+                                    backdrop = contentBackdrop,
+                                    iconRes = R.drawable.ic_shuffle,
+                                    contentDescription = stringResource(
+                                        if (uiState.isShuffleEnabled) {
+                                            R.string.cd_shuffle_on
+                                        } else {
+                                            R.string.cd_shuffle_off
+                                        },
+                                    ),
+                                    isActive = uiState.isShuffleEnabled,
+                                    onClick = onToggleShuffle,
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            FloatingLiquidGlassMiniPlayer(
+                                backdrop = contentBackdrop,
+                                track = activeTrack,
+                                isPlaying = uiState.isPlaying,
+                                isLiked = uiState.isCurrentTrackLiked,
+                                positionMs = uiState.positionMs,
+                                durationMs = uiState.durationMs,
+                                compact = false,
+                                onToggleLike = onToggleLikeCurrent,
+                                onTogglePlayPause = onTogglePlayPause,
+                                onSkipNext = onSkipNext,
+                                onClick = onOpenNowPlaying,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                        }
+
+                        FloatingLiquidGlassNavBar(
+                            backdrop = contentBackdrop,
+                            destinations = NavDestinations,
+                            selectedIndex = selectedNav,
+                            onSelect = { index ->
+                                selectedNav = index
+                                isNavCollapsed = false
+                            },
                         )
                     }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    FloatingLiquidGlassMiniPlayer(
-                        track = activeTrack,
-                        isPlaying = uiState.isPlaying,
-                        positionMs = uiState.positionMs,
-                        durationMs = uiState.durationMs,
-                        onTogglePlayPause = onTogglePlayPause,
-                        onSkipNext = onSkipNext,
-                        onClick = onOpenNowPlaying,
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
                 }
-
-                FloatingLiquidGlassNavBar(
-                    destinations = NavDestinations,
-                    selectedIndex = selectedNav,
-                    onSelect = { selectedNav = it },
-                )
             }
         }
     }
@@ -299,15 +425,11 @@ private fun greetingText(): String {
 @Composable
 private fun HomeTabContent(
     uiState: PlayerUiState,
-    hasAudioPermission: Boolean,
     bottomContentPadding: Dp,
     onOpenSearchTab: () -> Unit,
-    onOpenLibraryTab: () -> Unit,
-    onRequestPermissions: () -> Unit,
     onRetryHome: () -> Unit,
     onSelectMood: (moodId: String, moodTitle: String, query: String?) -> Unit,
-    onLocalTrackClick: (Int) -> Unit,
-    onOnlineTrackClick: (Int) -> Unit,
+    onPlaySavedTrack: (SavedTrack) -> Unit,
     onYouTubeItemClick: (YouTubeSearchItem) -> Unit,
 ) {
     LazyColumn(
@@ -392,54 +514,25 @@ private fun HomeTabContent(
             }
         }
 
-        if (uiState.tracks.isNotEmpty()) {
-            item(key = "home_local_shelf") {
-                SectionHeader(
-                    title = stringResource(R.string.home_section_local),
-                    actionText = stringResource(R.string.home_see_all),
-                    onActionClick = onOpenLibraryTab,
-                )
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    val preview = uiState.tracks.take(12)
-                    itemsIndexed(
-                        items = preview,
-                        key = { _, track -> "local_${track.id}" },
-                    ) { index, track ->
-                        TrackSquareCard(
-                            title = track.title,
-                            subtitle = track.artist,
-                            artworkUri = track.artworkUri,
-                            isActive = uiState.currentTrack?.id == track.id,
-                            isResolving = false,
-                            onClick = { onLocalTrackClick(index) },
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(16.dp))
-            }
-        }
-
-        if (uiState.onlineTracks.isNotEmpty()) {
+        if (uiState.recentTracks.isNotEmpty()) {
             item(key = "home_recent_shelf") {
                 SectionHeader(title = stringResource(R.string.home_section_recent))
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    itemsIndexed(
-                        items = uiState.onlineTracks.take(10),
-                        key = { _, track -> "recent_${track.id}" },
-                    ) { index, track ->
+                    items(
+                        items = uiState.recentTracks.take(10),
+                        key = { track -> "recent_${track.videoId}" },
+                    ) { track ->
+                        val trackId = YouTubeMusicParser.toStableNegativeTrackId(track.videoId)
                         TrackSquareCard(
                             title = track.title,
                             subtitle = track.artist,
-                            artworkUri = track.artworkUri,
-                            isActive = uiState.currentTrack?.id == track.id,
-                            isResolving = false,
-                            onClick = { onOnlineTrackClick(index) },
+                            artworkUri = Uri.parse(track.thumbnailUrl),
+                            isActive = uiState.currentTrack?.id == trackId,
+                            isResolving = uiState.resolvingVideoId == track.videoId,
+                            onClick = { onPlaySavedTrack(track) },
                         )
                     }
                 }
@@ -538,46 +631,6 @@ private fun HomeTabContent(
                 }
             }
         }
-
-        if (!hasAudioPermission) {
-            item(key = "home_local_prompt") {
-                Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.home_local_banner_title),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = stringResource(R.string.home_local_banner_body),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        OutlinedButton(
-                            onClick = onRequestPermissions,
-                            modifier = Modifier.defaultMinSize(minHeight = 44.dp),
-                        ) {
-                            Text(text = stringResource(R.string.permission_grant))
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -615,13 +668,11 @@ private fun HomeCarouselSection(
 @Composable
 private fun SectionHeader(
     title: String,
-    actionText: String? = null,
-    onActionClick: (() -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -631,15 +682,6 @@ private fun SectionHeader(
             color = MaterialTheme.colorScheme.onBackground,
             modifier = Modifier.weight(1f),
         )
-        if (actionText != null && onActionClick != null) {
-            TextButton(onClick = onActionClick) {
-                Text(
-                    text = actionText,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-        }
     }
 }
 
@@ -950,99 +992,6 @@ private fun SearchTabContent(
 }
 
 @Composable
-private fun PustakaTabContent(
-    uiState: PlayerUiState,
-    hasAudioPermission: Boolean,
-    bottomContentPadding: Dp,
-    onRequestPermissions: () -> Unit,
-    onOpenAppSettings: () -> Unit,
-    onReloadTracks: () -> Unit,
-    onLocalTrackClick: (Int) -> Unit,
-    onOnlineTrackClick: (Int) -> Unit,
-) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = bottomContentPadding),
-    ) {
-        if (uiState.onlineTracks.isNotEmpty()) {
-            item(key = "pustaka_recent_header") {
-                SectionHeader(title = stringResource(R.string.youtube_recent_header))
-            }
-            itemsIndexed(
-                items = uiState.onlineTracks,
-                key = { _, track -> "pustaka_online_${track.id}" },
-            ) { index, track ->
-                TrackRow(
-                    track = track,
-                    isActive = uiState.currentTrack?.id == track.id,
-                    subtitleExtra = uiState.onlineQualityByTrackId[track.id],
-                    onClick = { onOnlineTrackClick(index) },
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            }
-            item(key = "pustaka_recent_spacer") {
-                Spacer(modifier = Modifier.height(12.dp))
-            }
-        }
-
-        item(key = "pustaka_local_header") {
-            SectionHeader(
-                title = stringResource(R.string.home_section_local),
-                actionText = if (hasAudioPermission) stringResource(R.string.action_reload) else null,
-                onActionClick = if (hasAudioPermission) onReloadTracks else null,
-            )
-        }
-
-        when {
-            !hasAudioPermission -> {
-                item(key = "pustaka_permission") {
-                    PermissionDeniedState(
-                        onGrantClick = onRequestPermissions,
-                        onOpenSettingsClick = onOpenAppSettings,
-                    )
-                }
-            }
-
-            uiState.isLoading -> {
-                item(key = "pustaka_loading") {
-                    LoadingState()
-                }
-            }
-
-            uiState.errorMessage != null -> {
-                item(key = "pustaka_error") {
-                    ErrorState(
-                        message = uiState.errorMessage,
-                        onRetryClick = onReloadTracks,
-                    )
-                }
-            }
-
-            uiState.tracks.isEmpty() -> {
-                item(key = "pustaka_empty") {
-                    EmptyLibraryState(onReloadClick = onReloadTracks)
-                }
-            }
-
-            else -> {
-                itemsIndexed(
-                    items = uiState.tracks,
-                    key = { _, track -> "pustaka_local_${track.id}" },
-                ) { index, track ->
-                    TrackRow(
-                        track = track,
-                        isActive = uiState.currentTrack?.id == track.id,
-                        subtitleExtra = null,
-                        onClick = { onLocalTrackClick(index) },
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun ErrorBanner(
     message: String,
     modifier: Modifier = Modifier,
@@ -1058,186 +1007,5 @@ private fun ErrorBanner(
             color = MaterialTheme.colorScheme.onErrorContainer,
             modifier = Modifier.padding(12.dp),
         )
-    }
-}
-
-@Composable
-private fun TrackRow(
-    track: Track,
-    isActive: Boolean,
-    subtitleExtra: String?,
-    onClick: () -> Unit,
-) {
-    val subtitle = if (!subtitleExtra.isNullOrBlank()) {
-        "${track.artist} · $subtitleExtra"
-    } else {
-        track.artist
-    }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 64.dp)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ArtworkImage(
-            uri = track.artworkUri,
-            contentDescription = track.title,
-            cornerRadius = 8.dp,
-            placeholderIconSize = 22.dp,
-            modifier = Modifier.size(48.dp),
-        )
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = track.title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = if (isActive) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onBackground
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        Text(
-            text = formatDuration(track.durationMs),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-@Composable
-private fun PermissionDeniedState(
-    onGrantClick: () -> Unit,
-    onOpenSettingsClick: () -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Text(
-            text = stringResource(R.string.permission_title),
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onBackground,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        Text(
-            text = stringResource(R.string.permission_body),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(modifier = Modifier.height(20.dp))
-        Button(
-            onClick = onGrantClick,
-            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-        ) {
-            Text(text = stringResource(R.string.permission_grant))
-        }
-        Spacer(modifier = Modifier.height(10.dp))
-        OutlinedButton(
-            onClick = onOpenSettingsClick,
-            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-        ) {
-            Text(text = stringResource(R.string.permission_open_settings))
-        }
-    }
-}
-
-@Composable
-private fun LoadingState() {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-        Spacer(modifier = Modifier.height(14.dp))
-        Text(
-            text = stringResource(R.string.loading_library),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-@Composable
-private fun EmptyLibraryState(
-    onReloadClick: () -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Text(
-            text = stringResource(R.string.empty_library_title),
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onBackground,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = stringResource(R.string.empty_library_body),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-        OutlinedButton(
-            onClick = onReloadClick,
-            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-        ) {
-            Text(text = stringResource(R.string.action_reload))
-        }
-    }
-}
-
-@Composable
-private fun ErrorState(
-    message: String,
-    onRetryClick: () -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Text(
-            text = message,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onBackground,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-        Button(
-            onClick = onRetryClick,
-            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-        ) {
-            Text(text = stringResource(R.string.action_retry))
-        }
     }
 }
