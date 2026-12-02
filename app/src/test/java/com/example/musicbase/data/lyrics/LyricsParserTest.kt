@@ -93,4 +93,53 @@ class LyricsParserTest {
         assertFalse(plainOnly!!.isSynced)
         assertEquals("Plain only", plainOnly.lines.first().text)
     }
+
+    @Test
+    fun parseLyricsFile_extractsExactWordLevelTimestamps() {
+        val yaml = """
+            version: '1.0'
+            metadata:
+              title: Bunga Maaf
+              artist: The Lantis
+              duration_ms: 253000
+            lines:
+            - text: Luka itu ada di sana?
+              start_ms: 18920
+              end_ms: 24270
+              words:
+              - text: 'Luka '
+                start_ms: 18920
+              - text: 'itu '
+                start_ms: 19800
+              - text: sana?
+                start_ms: 22660
+        """.trimIndent()
+
+        val lines = LyricsParser.parseLyricsFile(yaml)
+        assertEquals(1, lines.size)
+        val line = lines.first()
+        assertEquals(18_920L, line.timeMs)
+        assertEquals(24_270L, line.endTimeMs)
+        assertEquals(3, line.words.size)
+        assertEquals("Luka ", line.words[0].text)
+        assertEquals(18_920L, line.words[0].startMs)
+        assertEquals(19_800L, line.words[0].endMs)
+        assertEquals(24_270L, line.words[2].endMs)
+    }
+
+    @Test
+    fun parseLrc_appliesOffsetAndPreservesInterludeEndTime() {
+        val lrc = """
+            [offset:500]
+            [00:10.00]Baris satu
+            [00:14.00]
+            [00:25.00]Baris dua
+        """.trimIndent()
+
+        val lines = LyricsParser.parseLrc(lrc)
+        assertEquals(2, lines.size)
+        assertEquals(9_500L, lines[0].timeMs)
+        assertEquals(13_500L, lines[0].endTimeMs)
+        assertEquals(24_500L, lines[1].timeMs)
+    }
 }

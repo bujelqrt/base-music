@@ -175,4 +175,19 @@ class YouTubeMusicParserTest {
         assertTrue(other < 0L)
         assertTrue(first != other)
     }
+
+    @Test
+    fun parseSearchSuggestions_extractsDeduplicatedQueriesUpToLimit() {
+        val payload = """["mer",["merry christmas please don't call","merpati","Merpati","merindukanmu","merah jambu","mercon"],[]]"""
+        val suggestions = YouTubeMusicParser.parseSearchSuggestions(payload, limit = 4)
+        assertEquals(
+            listOf(
+                "merry christmas please don't call",
+                "merpati",
+                "merindukanmu",
+                "merah jambu",
+            ),
+            suggestions,
+        )
+    }
 }

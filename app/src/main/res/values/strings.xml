@@ -101,4 +101,7 @@
     <string name="lyrics_loading">Memuat lirik…</string>
     <string name="lyrics_unavailable">Lirik belum tersedia untuk lagu ini.</string>
     <string name="cd_close_lyrics">Tutup lirik layar penuh</string>
+    <string name="lyrics_sync_label">Sinkron</string>
+    <string name="search_song_type_prefix">Lagu</string>
+    <string name="cd_insert_suggestion">Isi saran pencarian</string>
 </resources>

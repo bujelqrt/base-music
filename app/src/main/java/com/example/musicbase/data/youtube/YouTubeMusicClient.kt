@@ -10,6 +10,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 
 class YouTubeMusicClient(
@@ -127,6 +128,30 @@ class YouTubeMusicClient(
             throw YouTubeMusicException("Gagal memuat daftar rekomendasi musik dari YouTube")
         }
         sections
+    }
+
+    suspend fun fetchSearchSuggestions(
+        query: String,
+        limit: Int = 5,
+    ): List<String> = withContext(Dispatchers.IO) {
+        val raw = query.trim()
+        if (raw.isEmpty()) return@withContext emptyList()
+        val encoded = URLEncoder.encode(raw, StandardCharsets.UTF_8.name())
+        val endpoint = "$SUGGEST_URL$encoded"
+        val conn = openConnection(endpoint, method = "GET")
+        try {
+            conn.connectTimeout = 4_000
+            conn.readTimeout = 4_000
+            conn.setRequestProperty("User-Agent", USER_AGENT)
+            conn.setRequestProperty("Accept", "application/json")
+            if (conn.responseCode !in 200..299) return@withContext emptyList()
+            val body = readBody(conn)
+            YouTubeMusicParser.parseSearchSuggestions(body, limit = limit)
+        } catch (_: Exception) {
+            emptyList()
+        } finally {
+            conn.disconnect()
+        }
     }
 
     suspend fun searchTracks(
@@ -806,6 +831,8 @@ class YouTubeMusicClient(
         private const val WATCH_URL = "https://www.youtube.com/watch"
         private const val SEARCH_URL = "https://www.youtube.com/youtubei/v1/search?prettyPrint=false"
         private const val PLAYER_URL = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
+        private const val SUGGEST_URL =
+            "https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=id&gl=id&q="
         private const val ORIGIN = "https://www.youtube.com"
         private const val HL = "en"
         private const val GL = "US"

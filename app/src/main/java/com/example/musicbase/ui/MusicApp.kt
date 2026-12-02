@@ -62,6 +62,7 @@ fun MusicApp(
                 uiState = uiState,
                 onRetryHome = { viewModel.loadHomeFeed(forceRefresh = true) },
                 onSelectMood = viewModel::selectMood,
+                onSearchQueryTyping = viewModel::onSearchQueryTyping,
                 onSearchCatalog = viewModel::searchCatalog,
                 onClearSearch = viewModel::clearSearch,
                 onYouTubeItemClick = viewModel::playYouTubeItem,
@@ -90,6 +91,8 @@ fun MusicApp(
                 onSkipPrevious = viewModel::skipPrevious,
                 onSkipNext = viewModel::skipNext,
                 onSeekTo = viewModel::seekTo,
+                onAdjustLyricsOffset = viewModel::adjustLyricsOffset,
+                onResetLyricsOffset = viewModel::resetLyricsOffset,
                 onToggleShuffle = viewModel::toggleShuffle,
                 onCycleRepeat = viewModel::cycleRepeatMode,
             )

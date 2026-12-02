@@ -147,6 +147,57 @@ object YouTubeMusicParser {
     }
 
     /**
+     * Parses Firefox-client autocomplete response: `["query", ["s1", "s2", ...], ...]`.
+     */
+    fun parseSearchSuggestions(rawJson: String, limit: Int = 5): List<String> {
+        if (rawJson.isBlank() || limit <= 0) return emptyList()
+        val startBracket = rawJson.indexOf('[')
+        if (startBracket < 0) return emptyList()
+        val secondBracket = rawJson.indexOf('[', startBracket + 1)
+        if (secondBracket < 0) return emptyList()
+        val endBracket = rawJson.indexOf(']', secondBracket + 1)
+        if (endBracket <= secondBracket) return emptyList()
+
+        val inner = rawJson.substring(secondBracket + 1, endBracket)
+        val result = mutableListOf<String>()
+        val seen = HashSet<String>()
+        val sb = StringBuilder()
+        var inString = false
+        var escaped = false
+
+        for (ch in inner) {
+            if (!inString) {
+                if (ch == '"') {
+                    inString = true
+                    sb.setLength(0)
+                }
+                continue
+            }
+            if (escaped) {
+                when (ch) {
+                    '"', '\\', '/' -> sb.append(ch)
+                    'n' -> sb.append(' ')
+                    't' -> sb.append(' ')
+                    else -> sb.append(ch)
+                }
+                escaped = false
+            } else if (ch == '\\') {
+                escaped = true
+            } else if (ch == '"') {
+                inString = false
+                val item = sb.toString().trim()
+                if (item.isNotEmpty() && seen.add(item.lowercase(Locale.US))) {
+                    result.add(item)
+                    if (result.size >= limit) break
+                }
+            } else {
+                sb.append(ch)
+            }
+        }
+        return result
+    }
+
+    /**
      * Generates a deterministic negative ID for remote YouTube tracks so they never
      * collide with positive MediaStore audio IDs.
      */

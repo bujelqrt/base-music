@@ -49,6 +49,7 @@ data class PlayerUiState(
     val isLoadingHome: Boolean = false,
     val homeErrorMessage: String? = null,
     val selectedMoodId: String = "all",
+    val searchSuggestions: List<String> = emptyList(),
     val searchResults: List<YouTubeSearchItem> = emptyList(),
     val isSearchingCatalog: Boolean = false,
     val hasSearchedCatalog: Boolean = false,
@@ -66,6 +67,7 @@ data class PlayerUiState(
     val currentTrack: Track? = null,
     val lyrics: TrackLyrics? = null,
     val isLoadingLyrics: Boolean = false,
+    val lyricsOffsetMs: Long = 0L,
     val isPlaying: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
@@ -95,6 +97,7 @@ class PlayerViewModel(
     private var isNowPlayingVisible: Boolean = false
     private var positionPollingJob: Job? = null
     private var homeFeedJob: Job? = null
+    private var searchSuggestJob: Job? = null
     private var searchCatalogJob: Job? = null
     private var searchOnlineJob: Job? = null
     private var lyricsJob: Job? = null
@@ -103,6 +106,7 @@ class PlayerViewModel(
     private val savedTrackById = HashMap<Long, SavedTrack>()
     private val fallbackStreamsByTrackId = HashMap<Long, List<YouTubeAudioStream>>()
     private val streamAttemptByTrackId = HashMap<Long, Int>()
+    private val lyricsOffsetByTrackId = HashMap<Long, Long>()
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -456,6 +460,62 @@ class PlayerViewModel(
         }
     }
 
+    fun onSearchQueryTyping(rawQuery: String) {
+        val trimmed = rawQuery.trim()
+        if (trimmed.isEmpty()) {
+            clearSearch()
+            return
+        }
+        if (YouTubeMusicParser.extractVideoId(trimmed) != null) {
+            searchSuggestJob?.cancel()
+            searchCatalogJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    searchSuggestions = emptyList(),
+                    isSearchingCatalog = false,
+                )
+            }
+            return
+        }
+
+        searchSuggestJob?.cancel()
+        searchSuggestJob = viewModelScope.launch {
+            delay(170L)
+            val suggestions = youTubeMusicClient.fetchSearchSuggestions(trimmed, limit = 5)
+            _uiState.update { it.copy(searchSuggestions = suggestions) }
+        }
+
+        searchCatalogJob?.cancel()
+        searchCatalogJob = viewModelScope.launch {
+            delay(320L)
+            _uiState.update {
+                it.copy(
+                    isSearchingCatalog = true,
+                    hasSearchedCatalog = true,
+                    onlineErrorMessage = null,
+                )
+            }
+            try {
+                val results = youTubeMusicClient.searchTracks(
+                    query = trimmed,
+                    limit = 10,
+                    shortSongsOnly = false,
+                )
+                _uiState.update {
+                    it.copy(
+                        searchResults = results,
+                        isSearchingCatalog = false,
+                        onlineErrorMessage = null,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _uiState.update { it.copy(isSearchingCatalog = false) }
+            }
+        }
+    }
+
     fun searchCatalog(queryOrUrl: String) {
         val trimmed = queryOrUrl.trim()
         if (trimmed.isEmpty()) {
@@ -463,7 +523,9 @@ class PlayerViewModel(
             return
         }
 
+        searchSuggestJob?.cancel()
         if (YouTubeMusicParser.extractVideoId(trimmed) != null) {
+            _uiState.update { it.copy(searchSuggestions = emptyList()) }
             resolveAndPlayOnline(trimmed)
             return
         }
@@ -472,6 +534,7 @@ class PlayerViewModel(
         searchCatalogJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
+                    searchSuggestions = emptyList(),
                     isSearchingCatalog = true,
                     hasSearchedCatalog = true,
                     onlineErrorMessage = null,
@@ -505,15 +568,30 @@ class PlayerViewModel(
     }
 
     fun clearSearch() {
+        searchSuggestJob?.cancel()
         searchCatalogJob?.cancel()
         _uiState.update {
             it.copy(
+                searchSuggestions = emptyList(),
                 searchResults = emptyList(),
                 isSearchingCatalog = false,
                 hasSearchedCatalog = false,
                 onlineErrorMessage = null,
             )
         }
+    }
+
+    fun adjustLyricsOffset(deltaMs: Long) {
+        val trackId = _uiState.value.currentTrack?.id ?: return
+        val next = ((lyricsOffsetByTrackId[trackId] ?: 0L) + deltaMs).coerceIn(-15_000L, 15_000L)
+        lyricsOffsetByTrackId[trackId] = next
+        _uiState.update { it.copy(lyricsOffsetMs = next) }
+    }
+
+    fun resetLyricsOffset() {
+        val trackId = _uiState.value.currentTrack?.id ?: return
+        lyricsOffsetByTrackId.remove(trackId)
+        _uiState.update { it.copy(lyricsOffsetMs = 0L) }
     }
 
     fun playYouTubeItem(item: YouTubeSearchItem) {
@@ -787,10 +865,12 @@ class PlayerViewModel(
         _uiState.update { state ->
             val currentSaved = currentTrack?.let { savedTrackById[it.id] }
             val isLiked = currentSaved != null && state.likedTracks.any { it.videoId == currentSaved.videoId }
+            val trackOffset = currentTrack?.let { lyricsOffsetByTrackId[it.id] } ?: 0L
             state.copy(
                 currentTrack = currentTrack,
                 currentSavedTrack = currentSaved,
                 isCurrentTrackLiked = isLiked,
+                lyricsOffsetMs = trackOffset,
                 isPlaying = mediaController.isPlaying,
                 positionMs = position,
                 durationMs = duration,
@@ -835,6 +915,7 @@ class PlayerViewModel(
 
     override fun onCleared() {
         homeFeedJob?.cancel()
+        searchSuggestJob?.cancel()
         searchCatalogJob?.cancel()
         searchOnlineJob?.cancel()
         lyricsJob?.cancel()

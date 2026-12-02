@@ -30,23 +30,23 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -56,20 +56,30 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
@@ -127,6 +137,7 @@ fun LibraryScreen(
     uiState: PlayerUiState,
     onRetryHome: () -> Unit,
     onSelectMood: (moodId: String, moodTitle: String, query: String?) -> Unit,
+    onSearchQueryTyping: (String) -> Unit,
     onSearchCatalog: (String) -> Unit,
     onClearSearch: () -> Unit,
     onYouTubeItemClick: (YouTubeSearchItem) -> Unit,
@@ -218,32 +229,25 @@ fun LibraryScreen(
     Scaffold(
         containerColor = backgroundColor,
         topBar = {
-            if (selectedNav != 0) {
-                val topBarTitle = if (selectedNav == 1) {
-                    stringResource(R.string.nav_search)
-                } else {
-                    stringResource(R.string.screen_library)
-                }
+            if (selectedNav == 2) {
                 TopAppBar(
                     title = {
                         Text(
-                            text = topBarTitle,
+                            text = stringResource(R.string.screen_library),
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onBackground,
                         )
                     },
                     actions = {
-                        if (selectedNav == 2) {
-                            IconButton(
-                                onClick = { showCreatePlaylistDialog = true },
-                                modifier = Modifier.size(48.dp),
-                            ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_add),
-                                    contentDescription = stringResource(R.string.cd_create_playlist),
-                                    tint = MaterialTheme.colorScheme.onBackground,
-                                )
-                            }
+                        IconButton(
+                            onClick = { showCreatePlaylistDialog = true },
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_add),
+                                contentDescription = stringResource(R.string.cd_create_playlist),
+                                tint = MaterialTheme.colorScheme.onBackground,
+                            )
                         }
                         IconButton(
                             onClick = onOpenSettings,
@@ -266,7 +270,7 @@ fun LibraryScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = if (selectedNav == 0) 0.dp else innerPadding.calculateTopPadding()),
+                .padding(top = if (selectedNav == 2) innerPadding.calculateTopPadding() else 0.dp),
         ) {
             Box(
                 modifier = Modifier
@@ -293,12 +297,22 @@ fun LibraryScreen(
 
                     1 -> SearchTabContent(
                         query = searchQuery,
+                        ambientColor = ambientColor,
+                        baseBackgroundColor = backgroundColor,
                         bottomContentPadding = bottomScrollPadding,
-                        onQueryChange = {
-                            searchQuery = it
-                            if (it.isBlank()) onClearSearch()
+                        onQueryChange = { next ->
+                            searchQuery = next
+                            onSearchQueryTyping(next)
                         },
                         onSearchSubmit = { onSearchCatalog(searchQuery) },
+                        onSuggestionSelect = { suggestion ->
+                            searchQuery = suggestion
+                            onSearchCatalog(suggestion)
+                        },
+                        onSuggestionFill = { suggestion ->
+                            searchQuery = suggestion
+                            onSearchQueryTyping(suggestion)
+                        },
                         onGenreClick = { genreQuery ->
                             searchQuery = genreQuery
                             onSearchCatalog(genreQuery)
@@ -307,8 +321,11 @@ fun LibraryScreen(
                             searchQuery = ""
                             onClearSearch()
                         },
+                        onOpenSettings = onOpenSettings,
                         uiState = uiState,
                         onYouTubeItemClick = onYouTubeItemClick,
+                        onAddTrackToPlaylist = onAddTrackToPlaylist,
+                        onCreatePlaylist = onCreatePlaylist,
                     )
 
                     else -> KoleksiTabContent(
@@ -1056,45 +1073,50 @@ private fun TrackSquareCard(
 }
 
 @Composable
-private fun YouTubeTrackRow(
+private fun SpotifySearchTrackRow(
     item: YouTubeSearchItem,
     isActive: Boolean,
     isResolving: Boolean,
     onClick: () -> Unit,
+    onAddClick: () -> Unit,
 ) {
+    val cleanTitle = remember(item.title, item.artist) {
+        cleanHomeDisplayTitle(item.title, item.artist)
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 66.dp)
+            .defaultMinSize(minHeight = 62.dp)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ArtworkImage(
             uri = Uri.parse(item.thumbnailUrl),
-            contentDescription = item.title,
-            cornerRadius = 8.dp,
+            contentDescription = cleanTitle,
+            cornerRadius = 6.dp,
             placeholderIconSize = 22.dp,
-            modifier = Modifier.size(50.dp),
+            modifier = Modifier.size(48.dp),
         )
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = item.title,
-                style = MaterialTheme.typography.bodyLarge,
+                text = cleanTitle,
+                fontSize = 15.sp,
+                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
                 color = if (isActive) {
                     MaterialTheme.colorScheme.primary
                 } else {
-                    MaterialTheme.colorScheme.onBackground
+                    Color.White
                 },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
-                text = item.artist,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = "${stringResource(R.string.search_song_type_prefix)} \u2022 ${item.artist}",
+                fontSize = 13.sp,
+                color = Color.White.copy(alpha = 0.60f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1104,13 +1126,90 @@ private fun YouTubeTrackRow(
             CircularProgressIndicator(
                 color = MaterialTheme.colorScheme.primary,
                 strokeWidth = 2.dp,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(22.dp),
             )
-        } else if (item.durationText.isNotBlank()) {
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .border(
+                        width = 1.2.dp,
+                        color = Color.White.copy(alpha = 0.45f),
+                        shape = CircleShape,
+                    )
+                    .clickable(onClick = onAddClick),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_add),
+                    contentDescription = stringResource(R.string.cd_add_to_playlist),
+                    tint = Color.White.copy(alpha = 0.85f),
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpotifySuggestionRow(
+    query: String,
+    suggestion: String,
+    onSelect: () -> Unit,
+    onFill: () -> Unit,
+) {
+    val styled = remember(query, suggestion) {
+        val trimmedQuery = query.trim()
+        buildAnnotatedString {
+            if (trimmedQuery.isNotEmpty() && suggestion.startsWith(trimmedQuery, ignoreCase = true)) {
+                withStyle(SpanStyle(color = Color.White.copy(alpha = 0.52f), fontWeight = FontWeight.Normal)) {
+                    append(suggestion.substring(0, trimmedQuery.length))
+                }
+                withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.SemiBold)) {
+                    append(suggestion.substring(trimmedQuery.length))
+                }
+            } else {
+                withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.Medium)) {
+                    append(suggestion)
+                }
+            }
+        }
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 46.dp)
+            .clickable(onClick = onSelect)
+            .padding(start = 18.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_search),
+            contentDescription = null,
+            tint = Color.White.copy(alpha = 0.56f),
+            modifier = Modifier.size(19.dp),
+        )
+        Spacer(modifier = Modifier.width(14.dp))
+        Text(
+            text = styled,
+            fontSize = 15.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onFill),
+            contentAlignment = Alignment.Center,
+        ) {
             Text(
-                text = item.durationText,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = "\u2196",
+                fontSize = 17.sp,
+                color = Color.White.copy(alpha = 0.50f),
             )
         }
     }
@@ -1119,138 +1218,148 @@ private fun YouTubeTrackRow(
 @Composable
 private fun SearchTabContent(
     query: String,
+    ambientColor: Color,
+    baseBackgroundColor: Color,
     bottomContentPadding: Dp,
     onQueryChange: (String) -> Unit,
     onSearchSubmit: () -> Unit,
+    onSuggestionSelect: (String) -> Unit,
+    onSuggestionFill: (String) -> Unit,
     onGenreClick: (String) -> Unit,
     onClear: () -> Unit,
+    onOpenSettings: () -> Unit,
     uiState: PlayerUiState,
     onYouTubeItemClick: (YouTubeSearchItem) -> Unit,
+    onAddTrackToPlaylist: (playlistId: String, track: SavedTrack) -> Unit,
+    onCreatePlaylist: (String) -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(
+    val focusManager = LocalFocusManager.current
+    val focusRequester = remember { FocusRequester() }
+    var isSearchActive by rememberSaveable { mutableStateOf(false) }
+    var pendingPlaylistTrack by remember { mutableStateOf<SavedTrack?>(null) }
+
+    val showTypeAheadMode = isSearchActive || query.isNotEmpty() || uiState.hasSearchedCatalog
+
+    LaunchedEffect(isSearchActive) {
+        if (isSearchActive) {
+            try {
+                focusRequester.requestFocus()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    pendingPlaylistTrack?.let { chosen ->
+        AddToPlaylistDialog(
+            playlists = uiState.playlists,
+            onSelectPlaylist = { playlistId ->
+                onAddTrackToPlaylist(playlistId, chosen)
+                pendingPlaylistTrack = null
+            },
+            onCreateNewPlaylist = onCreatePlaylist,
+            onDismiss = { pendingPlaylistTrack = null },
+        )
+    }
+
+    val topGlow = lerpColor(ambientColor, baseBackgroundColor, 0.48f)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0.0f to if (showTypeAheadMode) baseBackgroundColor else topGlow,
+                        0.28f to baseBackgroundColor,
+                        1.0f to baseBackgroundColor,
+                    ),
+                ),
+            ),
+    ) {
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .fillMaxSize()
+                .statusBarsPadding(),
         ) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = onQueryChange,
-                label = { Text(text = stringResource(R.string.youtube_input_label)) },
-                placeholder = { Text(text = stringResource(R.string.youtube_input_placeholder)) },
-                singleLine = true,
-                leadingIcon = {
+            if (!showTypeAheadMode) {
+                // Cohesive Liquid Glass header matching Beranda
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 18.dp, end = 8.dp, top = 12.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.nav_search),
+                        fontSize = 26.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.size(44.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_settings),
+                            contentDescription = stringResource(R.string.cd_open_settings),
+                            tint = Color.White.copy(alpha = 0.88f),
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
+
+                // Frosted glass capsule search trigger (matches Beranda glass cards)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .height(50.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color.White.copy(alpha = 0.09f))
+                        .border(
+                            width = 0.8.dp,
+                            color = Color.White.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(16.dp),
+                        )
+                        .clickable { isSearchActive = true }
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Icon(
                         painter = painterResource(R.drawable.ic_search),
                         contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.72f),
+                        modifier = Modifier.size(20.dp),
                     )
-                },
-                trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        IconButton(onClick = onClear) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_close),
-                                contentDescription = stringResource(R.string.cd_clear_search),
-                            )
-                        }
-                    }
-                },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(
-                    onSearch = {
-                        if (query.isNotBlank()) onSearchSubmit()
-                    },
-                ),
-                modifier = Modifier.weight(1f),
-            )
-            if (query.isNotBlank()) {
-                Spacer(modifier = Modifier.width(8.dp))
-                Button(
-                    onClick = onSearchSubmit,
-                    enabled = !uiState.isSearchingCatalog && !uiState.isSearchingOnline,
-                    modifier = Modifier.defaultMinSize(minHeight = 52.dp),
-                ) {
-                    Text(text = stringResource(R.string.search_action_go))
-                }
-            }
-        }
-
-        if (uiState.isSearchingCatalog || uiState.isSearchingOnline) {
-            LinearProgressIndicator(
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-            )
-        }
-
-        val error = uiState.onlineErrorMessage
-        if (error != null) {
-            ErrorBanner(
-                message = error,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            )
-        }
-
-        when {
-            uiState.searchResults.isNotEmpty() -> {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = bottomContentPadding),
-                ) {
-                    item(key = "search_results_header") {
-                        SectionHeader(title = stringResource(R.string.search_results_header))
-                    }
-                    items(
-                        items = uiState.searchResults,
-                        key = { item -> "search_${item.videoId}" },
-                    ) { item ->
-                        val trackId = YouTubeMusicParser.toStableNegativeTrackId(item.videoId)
-                        YouTubeTrackRow(
-                            item = item,
-                            isActive = uiState.currentTrack?.id == trackId,
-                            isResolving = uiState.resolvingVideoId == item.videoId,
-                            onClick = { onYouTubeItemClick(item) },
-                        )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    }
-                }
-            }
-
-            uiState.hasSearchedCatalog && !uiState.isSearchingCatalog -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(24.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
+                    Spacer(modifier = Modifier.width(12.dp))
                     Text(
-                        text = stringResource(R.string.search_empty_results),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
+                        text = stringResource(R.string.youtube_input_label),
+                        fontSize = 15.sp,
+                        color = Color.White.copy(alpha = 0.56f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-            }
 
-            else -> {
+                Spacer(modifier = Modifier.height(10.dp))
+
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         start = 16.dp,
                         end = 16.dp,
-                        top = 8.dp,
+                        top = 6.dp,
                         bottom = bottomContentPadding,
                     ),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     item(key = "browse_title") {
                         Text(
                             text = stringResource(R.string.search_browse_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onBackground,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
                             modifier = Modifier.padding(vertical = 4.dp),
                         )
                     }
@@ -1260,37 +1369,263 @@ private fun SearchTabContent(
                     ) { pair ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             pair.forEach { card ->
-                                Surface(
-                                    color = card.accent,
-                                    shape = RoundedCornerShape(12.dp),
+                                val darkEnd = lerpColor(card.accent, Color(0xFF0A0B0E), 0.42f)
+                                Box(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(78.dp)
-                                        .clickable { onGenreClick(card.query) },
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(14.dp),
-                                        contentAlignment = Alignment.BottomStart,
-                                    ) {
-                                        Text(
-                                            text = stringResource(card.labelRes),
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = Color.White,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
+                                        .height(88.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(
+                                            Brush.linearGradient(
+                                                colors = listOf(card.accent, darkEnd),
+                                            ),
                                         )
-                                    }
+                                        .border(
+                                            width = 0.7.dp,
+                                            color = Color.White.copy(alpha = 0.14f),
+                                            shape = RoundedCornerShape(16.dp),
+                                        )
+                                        .clickable {
+                                            isSearchActive = true
+                                            onGenreClick(card.query)
+                                        }
+                                        .padding(14.dp),
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_music_note),
+                                        contentDescription = null,
+                                        tint = Color.White.copy(alpha = 0.14f),
+                                        modifier = Modifier
+                                            .size(54.dp)
+                                            .align(Alignment.BottomEnd)
+                                            .rotate(-14f),
+                                    )
+                                    Text(
+                                        text = stringResource(card.labelRes),
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.align(Alignment.BottomStart),
+                                    )
                                 }
                             }
                             if (pair.size == 1) {
                                 Spacer(modifier = Modifier.weight(1f))
                             }
+                        }
+                    }
+                }
+            } else {
+                // Spotify-style Live Search Header: Back arrow + dark capsule BasicTextField + circular clear button
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 6.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(
+                        onClick = {
+                            focusManager.clearFocus()
+                            isSearchActive = false
+                            onClear()
+                        },
+                        modifier = Modifier.size(44.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_arrow_back),
+                            contentDescription = stringResource(R.string.cd_navigate_back),
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(Color.White.copy(alpha = 0.11f))
+                            .border(
+                                width = 0.7.dp,
+                                color = Color.White.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(22.dp),
+                            )
+                            .padding(start = 16.dp, end = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (query.isEmpty()) {
+                                Text(
+                                    text = stringResource(R.string.youtube_input_placeholder),
+                                    fontSize = 15.sp,
+                                    color = Color.White.copy(alpha = 0.45f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            BasicTextField(
+                                value = query,
+                                onValueChange = onQueryChange,
+                                singleLine = true,
+                                textStyle = TextStyle(
+                                    color = Color.White,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Normal,
+                                ),
+                                cursorBrush = SolidColor(Color.White),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(
+                                    onSearch = {
+                                        if (query.isNotBlank()) {
+                                            focusManager.clearFocus()
+                                            onSearchSubmit()
+                                        }
+                                    },
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(focusRequester)
+                                    .onFocusChanged { state ->
+                                        if (state.isFocused) isSearchActive = true
+                                    },
+                            )
+                        }
+                        if (query.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.22f))
+                                    .clickable {
+                                        onClear()
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_close),
+                                    contentDescription = stringResource(R.string.cd_clear_search),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (uiState.isSearchingCatalog || uiState.isSearchingOnline) {
+                    LinearProgressIndicator(
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = Color.White.copy(alpha = 0.08f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp),
+                    )
+                }
+
+                val error = uiState.onlineErrorMessage
+                if (error != null) {
+                    ErrorBanner(
+                        message = error,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
+
+                val hasLiveContent = uiState.searchSuggestions.isNotEmpty() || uiState.searchResults.isNotEmpty()
+                when {
+                    hasLiveContent -> {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(top = 4.dp, bottom = bottomContentPadding),
+                        ) {
+                            if (uiState.searchSuggestions.isNotEmpty()) {
+                                items(
+                                    items = uiState.searchSuggestions,
+                                    key = { suggestion -> "suggest_$suggestion" },
+                                ) { suggestion ->
+                                    SpotifySuggestionRow(
+                                        query = query,
+                                        suggestion = suggestion,
+                                        onSelect = {
+                                            focusManager.clearFocus()
+                                            onSuggestionSelect(suggestion)
+                                        },
+                                        onFill = { onSuggestionFill(suggestion) },
+                                    )
+                                }
+                                if (uiState.searchResults.isNotEmpty()) {
+                                    item(key = "suggest_gap") {
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                    }
+                                }
+                            }
+
+                            if (uiState.searchResults.isNotEmpty()) {
+                                items(
+                                    items = uiState.searchResults,
+                                    key = { item -> "search_${item.videoId}" },
+                                ) { item ->
+                                    val trackId = YouTubeMusicParser.toStableNegativeTrackId(item.videoId)
+                                    SpotifySearchTrackRow(
+                                        item = item,
+                                        isActive = uiState.currentTrack?.id == trackId,
+                                        isResolving = uiState.resolvingVideoId == item.videoId,
+                                        onClick = {
+                                            focusManager.clearFocus()
+                                            onYouTubeItemClick(item)
+                                        },
+                                        onAddClick = {
+                                            pendingPlaylistTrack = SavedTrack(
+                                                videoId = item.videoId,
+                                                title = cleanHomeDisplayTitle(item.title, item.artist),
+                                                artist = item.artist,
+                                                durationSec = item.durationSec,
+                                                thumbnailUrl = item.thumbnailUrl,
+                                                addedAtMs = System.currentTimeMillis(),
+                                            )
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    uiState.hasSearchedCatalog && !uiState.isSearchingCatalog && query.isNotBlank() -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(24.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.search_empty_results),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color.White.copy(alpha = 0.58f),
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+
+                    else -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(24.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.youtube_input_label),
+                                fontSize = 14.sp,
+                                color = Color.White.copy(alpha = 0.45f),
+                                textAlign = TextAlign.Center,
+                            )
                         }
                     }
                 }

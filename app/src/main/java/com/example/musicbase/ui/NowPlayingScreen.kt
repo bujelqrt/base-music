@@ -2,9 +2,8 @@ package com.example.musicbase.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -88,10 +87,12 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.Player
 import com.example.musicbase.R
 import com.example.musicbase.data.Track
+import com.example.musicbase.data.lyrics.LyricsLine
 import com.example.musicbase.data.lyrics.LyricsParser
 import com.example.musicbase.data.lyrics.TrackLyrics
 import com.example.musicbase.player.PlayerUiState
 import com.example.musicbase.player.formatDuration
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -110,6 +111,8 @@ fun NowPlayingScreen(
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
     onSeekTo: (Long) -> Unit,
+    onAdjustLyricsOffset: (Long) -> Unit,
+    onResetLyricsOffset: () -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
 ) {
@@ -219,9 +222,11 @@ fun NowPlayingScreen(
     }
 
     val lyrics = uiState.lyrics
-    val activeLyricIndex = remember(lyrics, displayedPositionMs) {
+    // Apply user sync offset + tiny 80ms visual anticipation so eyes track vocals naturally
+    val lyricsPositionMs = (displayedPositionMs + uiState.lyricsOffsetMs + 80L).coerceAtLeast(0L)
+    val activeLyricIndex = remember(lyrics, lyricsPositionMs) {
         if (lyrics != null && lyrics.isSynced) {
-            LyricsParser.findActiveLineIndex(lyrics.lines, displayedPositionMs)
+            LyricsParser.findActiveLineIndex(lyrics.lines, lyricsPositionMs)
         } else {
             -1
         }
@@ -238,6 +243,9 @@ fun NowPlayingScreen(
             isPlaying = uiState.isPlaying,
             positionMs = displayedPositionMs,
             durationMs = durationMs,
+            lyricsOffsetMs = uiState.lyricsOffsetMs,
+            onAdjustLyricsOffset = onAdjustLyricsOffset,
+            onResetLyricsOffset = onResetLyricsOffset,
             onSeekTo = onSeekTo,
             onTogglePlayPause = onTogglePlayPause,
             onDismiss = { showFullLyrics = false },
@@ -508,9 +516,11 @@ fun NowPlayingScreen(
                         lyrics = lyrics,
                         isLoading = uiState.isLoadingLyrics,
                         activeLineIndex = activeLyricIndex,
-                        positionMs = displayedPositionMs,
+                        positionMs = lyricsPositionMs,
                         durationMs = durationMs,
-                        onSeekTo = onSeekTo,
+                        onSeekTo = { targetMs ->
+                            onSeekTo((targetMs - uiState.lyricsOffsetMs).coerceIn(0L, durationMs))
+                        },
                         onOpenFullLyrics = { showFullLyrics = true },
                     )
                 }
@@ -776,14 +786,20 @@ private fun KineticKaraokeLyrics(
             val nextLine = lines.getOrNull(displayIndex + 1)
             val thirdLine = lines.getOrNull(displayIndex + 2)
 
-            // Smooth word-by-word progression across the active line's time window
-            val rawWordProgress = if (lyrics.isSynced && activeLineIndex >= 0) {
+            // Fallback cadence-capped word sweep when exact word timestamps are absent
+            val rawWordProgress = if (lyrics.isSynced && activeLineIndex >= 0 && activeLine.words.isEmpty()) {
                 val startMs = activeLine.timeMs
-                val nextMs = nextLine?.timeMs
-                    ?: durationMs.takeIf { it > startMs }
-                    ?: (startMs + 4_000L)
-                val spanMs = (nextMs - startMs).coerceAtLeast(650L)
-                ((positionMs - startMs).toFloat() / spanMs.toFloat()).coerceIn(0f, 1f)
+                val endMs = when {
+                    activeLine.endTimeMs > startMs -> activeLine.endTimeMs
+                    nextLine != null && nextLine.timeMs > startMs -> nextLine.timeMs
+                    durationMs > startMs -> durationMs
+                    else -> startMs + 3_500L
+                }
+                val rawGapMs = (endMs - startMs).coerceAtLeast(650L)
+                // Prevent silent instrumental pauses from stretching one short phrase across 10+ seconds
+                val estimatedSingMs = (activeLine.text.length * 85L).coerceIn(1_400L, 4_500L)
+                val effectiveSpanMs = minOf(rawGapMs, estimatedSingMs).coerceAtLeast(650L)
+                ((positionMs - startMs).toFloat() / effectiveSpanMs.toFloat()).coerceIn(0f, 1f)
             } else if (!lyrics.isSynced) {
                 1f
             } else {
@@ -792,10 +808,7 @@ private fun KineticKaraokeLyrics(
 
             val smoothWordProgress by animateFloatAsState(
                 targetValue = rawWordProgress,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow,
-                ),
+                animationSpec = tween(durationMillis = 65, easing = LinearEasing),
                 label = "karaoke_word_sweep",
             )
 
@@ -809,17 +822,24 @@ private fun KineticKaraokeLyrics(
                 AnimatedContent(
                     targetState = displayIndex,
                     transitionSpec = {
-                        (fadeIn(tween(240)) + slideInVertically(tween(280)) { (it * 0.45f).roundToInt() }) togetherWith
-                            (fadeOut(tween(170)) + slideOutVertically(tween(200)) { -(it * 0.45f).roundToInt() })
+                        (fadeIn(tween(220)) + slideInVertically(tween(240)) { (it * 0.40f).roundToInt() }) togetherWith
+                            (fadeOut(tween(150)) + slideOutVertically(tween(180)) { -(it * 0.40f).roundToInt() })
                     },
                     label = "kinetic_lyric_line",
                 ) { idx ->
                     val line = lines.getOrNull(idx) ?: activeLine
-                    val lineProgress = if (idx == displayIndex) smoothWordProgress else 1f
-                    val styledLine = buildKaraokeAnnotatedString(
-                        text = line.text,
-                        progress = lineProgress,
-                    )
+                    val styledLine = if (idx == displayIndex && lyrics.isSynced && line.words.isNotEmpty()) {
+                        buildExactWordSyncedString(
+                            line = line,
+                            positionMs = positionMs,
+                        )
+                    } else {
+                        val lineProgress = if (idx == displayIndex) smoothWordProgress else 1f
+                        buildKaraokeAnnotatedString(
+                            text = line.text,
+                            progress = lineProgress,
+                        )
+                    }
                     Text(
                         text = styledLine,
                         lineHeight = 35.sp,
@@ -875,6 +895,57 @@ private fun KineticKaraokeLyrics(
                     )
                 }
             }
+        }
+    }
+}
+
+private fun buildExactWordSyncedString(
+    line: LyricsLine,
+    positionMs: Long,
+) = buildAnnotatedString {
+    line.words.forEachIndexed { idx, word ->
+        val span = (word.endMs - word.startMs).coerceAtLeast(80L)
+        val localFill = ((positionMs - word.startMs).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+        val isActive = positionMs >= word.startMs && positionMs < word.endMs
+        val isSung = positionMs >= word.endMs
+
+        val wordAlpha = when {
+            isSung -> 0.96f
+            isActive -> 0.58f + 0.42f * localFill
+            else -> 0.30f
+        }
+        val wordSize = when {
+            isActive -> 29.sp
+            isSung -> 25.sp
+            else -> 23.sp
+        }
+        val wordWeight = when {
+            isActive -> FontWeight.ExtraBold
+            isSung -> FontWeight.Bold
+            else -> FontWeight.SemiBold
+        }
+        val glow = if (isActive) {
+            Shadow(
+                color = Color.White.copy(alpha = 0.36f),
+                offset = Offset.Zero,
+                blurRadius = 14f,
+            )
+        } else {
+            null
+        }
+
+        withStyle(
+            SpanStyle(
+                color = Color.White.copy(alpha = wordAlpha),
+                fontSize = wordSize,
+                fontWeight = wordWeight,
+                shadow = glow,
+            ),
+        ) {
+            append(word.text)
+        }
+        if (idx < line.words.lastIndex && !word.text.endsWith(" ")) {
+            append(' ')
         }
     }
 }
@@ -950,6 +1021,9 @@ private fun FullScreenLyricsDialog(
     isPlaying: Boolean,
     positionMs: Long,
     durationMs: Long,
+    lyricsOffsetMs: Long,
+    onAdjustLyricsOffset: (Long) -> Unit,
+    onResetLyricsOffset: () -> Unit,
     onSeekTo: (Long) -> Unit,
     onTogglePlayPause: () -> Unit,
     onDismiss: () -> Unit,
@@ -1014,6 +1088,61 @@ private fun FullScreenLyricsDialog(
                 }
             }
 
+            if (lyrics.isSynced) {
+                val offsetSeconds = lyricsOffsetMs / 1000.0
+                val offsetText = String.format(Locale.US, "%+.1fs", offsetSeconds)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = 0.12f))
+                            .clickable { onAdjustLyricsOffset(-500L) }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            text = "-0.5s",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = if (lyricsOffsetMs != 0L) 0.20f else 0.08f))
+                            .clickable(onClick = onResetLyricsOffset)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            text = "${stringResource(R.string.lyrics_sync_label)} $offsetText",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color.White.copy(alpha = 0.90f),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = 0.12f))
+                            .clickable { onAdjustLyricsOffset(500L) }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            text = "+0.5s",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                        )
+                    }
+                }
+            }
+
             LazyColumn(
                 state = listState,
                 modifier = Modifier
@@ -1037,7 +1166,9 @@ private fun FullScreenLyricsDialog(
                         Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
-                            .clickable { onSeekTo(line.timeMs) }
+                            .clickable {
+                                onSeekTo((line.timeMs - lyricsOffsetMs).coerceIn(0L, durationMs))
+                            }
                             .padding(vertical = 2.dp)
                     } else {
                         Modifier.fillMaxWidth()
