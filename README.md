@@ -15,7 +15,7 @@ Kerangka dasar aplikasi pemutar musik Android native (Kotlin + Jetpack Compose M
 
 Prasyarat:
 - JDK 17 (Temurin atau setara)
-- Android SDK dengan `platforms;android-37.0` dan `build-tools;37.0.0` (`ANDROID_HOME` terkonfigurasi)
+- Android SDK dengan `platforms;android-37.2` dan `build-tools;37.0.0` (`ANDROID_HOME` terkonfigurasi)
 - Gradle 9.6.0+
 
 Jalankan di root proyek:
