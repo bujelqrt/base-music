@@ -1,6 +1,7 @@
 package com.example.musicbase.ui
 
 import android.net.Uri
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,9 +34,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -51,6 +50,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -58,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.musicbase.R
 import com.example.musicbase.data.Track
@@ -98,6 +99,12 @@ private val BrowseGenres = listOf(
     BrowseGenreCard(R.string.mood_lofi, "lofi chill beats music", Color(0xFF233B5D)),
 )
 
+private val NavDestinations = listOf(
+    FloatingNavDestination(R.string.nav_home, R.drawable.ic_home),
+    FloatingNavDestination(R.string.nav_search, R.drawable.ic_search),
+    FloatingNavDestination(R.string.nav_library, R.drawable.ic_library_music),
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(
@@ -114,6 +121,8 @@ fun LibraryScreen(
     onYouTubeItemClick: (YouTubeSearchItem) -> Unit,
     onOnlineTrackClick: (Int) -> Unit,
     onTogglePlayPause: () -> Unit,
+    onSkipNext: () -> Unit,
+    onToggleShuffle: () -> Unit,
     onOpenNowPlaying: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
@@ -125,6 +134,9 @@ fun LibraryScreen(
         1 -> stringResource(R.string.nav_search)
         else -> stringResource(R.string.nav_library)
     }
+
+    val activeTrack = uiState.currentTrack
+    val bottomScrollPadding = if (activeTrack != null) 224.dp else 108.dp
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -154,77 +166,17 @@ fun LibraryScreen(
                 ),
             )
         },
-        bottomBar = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                val activeTrack = uiState.currentTrack
-                if (activeTrack != null) {
-                    MiniPlayer(
-                        track = activeTrack,
-                        isPlaying = uiState.isPlaying,
-                        onTogglePlayPause = onTogglePlayPause,
-                        onClick = onOpenNowPlaying,
-                    )
-                }
-                NavigationBar(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 0.dp,
-                ) {
-                    val itemColors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                        indicatorColor = MaterialTheme.colorScheme.background,
-                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    NavigationBarItem(
-                        selected = selectedNav == 0,
-                        onClick = { selectedNav = 0 },
-                        icon = {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_home),
-                                contentDescription = stringResource(R.string.nav_home),
-                            )
-                        },
-                        label = { Text(text = stringResource(R.string.nav_home)) },
-                        colors = itemColors,
-                    )
-                    NavigationBarItem(
-                        selected = selectedNav == 1,
-                        onClick = { selectedNav = 1 },
-                        icon = {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_search),
-                                contentDescription = stringResource(R.string.nav_search),
-                            )
-                        },
-                        label = { Text(text = stringResource(R.string.nav_search)) },
-                        colors = itemColors,
-                    )
-                    NavigationBarItem(
-                        selected = selectedNav == 2,
-                        onClick = { selectedNav = 2 },
-                        icon = {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_library_music),
-                                contentDescription = stringResource(R.string.nav_library),
-                            )
-                        },
-                        label = { Text(text = stringResource(R.string.nav_library)) },
-                        colors = itemColors,
-                    )
-                }
-            }
-        },
     ) { innerPadding ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .padding(top = innerPadding.calculateTopPadding()),
         ) {
             when (selectedNav) {
                 0 -> HomeTabContent(
                     uiState = uiState,
                     hasAudioPermission = hasAudioPermission,
+                    bottomContentPadding = bottomScrollPadding,
                     onOpenSearchTab = { selectedNav = 1 },
                     onOpenLibraryTab = { selectedNav = 2 },
                     onRequestPermissions = onRequestPermissions,
@@ -237,6 +189,7 @@ fun LibraryScreen(
 
                 1 -> SearchTabContent(
                     query = searchQuery,
+                    bottomContentPadding = bottomScrollPadding,
                     onQueryChange = {
                         searchQuery = it
                         if (it.isBlank()) onClearSearch()
@@ -257,11 +210,74 @@ fun LibraryScreen(
                 else -> PustakaTabContent(
                     uiState = uiState,
                     hasAudioPermission = hasAudioPermission,
+                    bottomContentPadding = bottomScrollPadding,
                     onRequestPermissions = onRequestPermissions,
                     onOpenAppSettings = onOpenAppSettings,
                     onReloadTracks = onReloadTracks,
                     onLocalTrackClick = onTrackClick,
                     onOnlineTrackClick = onOnlineTrackClick,
+                )
+            }
+
+            // Soft bottom scrim so artwork peeks subtly behind the floating liquid glass dock
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(if (activeTrack != null) 210.dp else 112.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                MaterialTheme.colorScheme.background.copy(alpha = 0.72f),
+                            ),
+                        ),
+                    ),
+            )
+
+            // Floating Liquid Glass Dock: Shuffle button -> MiniPlayer -> Bottom Nav Bar
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+            ) {
+                if (activeTrack != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        FloatingGlassCircleButton(
+                            iconRes = R.drawable.ic_shuffle,
+                            contentDescription = stringResource(
+                                if (uiState.isShuffleEnabled) {
+                                    R.string.cd_shuffle_on
+                                } else {
+                                    R.string.cd_shuffle_off
+                                },
+                            ),
+                            isActive = uiState.isShuffleEnabled,
+                            onClick = onToggleShuffle,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    FloatingLiquidGlassMiniPlayer(
+                        track = activeTrack,
+                        isPlaying = uiState.isPlaying,
+                        positionMs = uiState.positionMs,
+                        durationMs = uiState.durationMs,
+                        onTogglePlayPause = onTogglePlayPause,
+                        onSkipNext = onSkipNext,
+                        onClick = onOpenNowPlaying,
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+
+                FloatingLiquidGlassNavBar(
+                    destinations = NavDestinations,
+                    selectedIndex = selectedNav,
+                    onSelect = { selectedNav = it },
                 )
             }
         }
@@ -284,6 +300,7 @@ private fun greetingText(): String {
 private fun HomeTabContent(
     uiState: PlayerUiState,
     hasAudioPermission: Boolean,
+    bottomContentPadding: Dp,
     onOpenSearchTab: () -> Unit,
     onOpenLibraryTab: () -> Unit,
     onRequestPermissions: () -> Unit,
@@ -295,7 +312,7 @@ private fun HomeTabContent(
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 24.dp),
+        contentPadding = PaddingValues(bottom = bottomContentPadding),
     ) {
         item(key = "home_search_pill") {
             Surface(
@@ -752,6 +769,7 @@ private fun YouTubeTrackRow(
 @Composable
 private fun SearchTabContent(
     query: String,
+    bottomContentPadding: Dp,
     onQueryChange: (String) -> Unit,
     onSearchSubmit: () -> Unit,
     onGenreClick: (String) -> Unit,
@@ -829,7 +847,7 @@ private fun SearchTabContent(
             uiState.searchResults.isNotEmpty() -> {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 24.dp),
+                    contentPadding = PaddingValues(bottom = bottomContentPadding),
                 ) {
                     item(key = "search_results_header") {
                         SectionHeader(title = stringResource(R.string.search_results_header))
@@ -869,7 +887,12 @@ private fun SearchTabContent(
             else -> {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = 8.dp,
+                        bottom = bottomContentPadding,
+                    ),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     item(key = "browse_title") {
@@ -930,6 +953,7 @@ private fun SearchTabContent(
 private fun PustakaTabContent(
     uiState: PlayerUiState,
     hasAudioPermission: Boolean,
+    bottomContentPadding: Dp,
     onRequestPermissions: () -> Unit,
     onOpenAppSettings: () -> Unit,
     onReloadTracks: () -> Unit,
@@ -938,7 +962,7 @@ private fun PustakaTabContent(
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 24.dp),
+        contentPadding = PaddingValues(bottom = bottomContentPadding),
     ) {
         if (uiState.onlineTracks.isNotEmpty()) {
             item(key = "pustaka_recent_header") {
@@ -1092,73 +1116,6 @@ private fun TrackRow(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-    }
-}
-
-@Composable
-private fun MiniPlayer(
-    track: Track,
-    isPlaying: Boolean,
-    onTogglePlayPause: () -> Unit,
-    onClick: () -> Unit,
-) {
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 64.dp)
-                    .clickable(
-                        onClickLabel = stringResource(R.string.cd_mini_player),
-                        onClick = onClick,
-                    )
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                ArtworkImage(
-                    uri = track.artworkUri,
-                    contentDescription = track.title,
-                    cornerRadius = 6.dp,
-                    placeholderIconSize = 20.dp,
-                    modifier = Modifier.size(44.dp),
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = track.title,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = track.artist,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                IconButton(
-                    onClick = onTogglePlayPause,
-                    modifier = Modifier.size(48.dp),
-                ) {
-                    Icon(
-                        painter = painterResource(
-                            if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play,
-                        ),
-                        contentDescription = stringResource(
-                            if (isPlaying) R.string.cd_pause else R.string.cd_play,
-                        ),
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            }
-        }
     }
 }
 

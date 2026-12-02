@@ -535,7 +535,7 @@ class PlayerViewModel(
     }
 
     private fun updatePositionPolling() {
-        val shouldPoll = isNowPlayingVisible && _uiState.value.isPlaying && controller != null
+        val shouldPoll = _uiState.value.isPlaying && controller != null
         if (!shouldPoll) {
             positionPollingJob?.cancel()
             positionPollingJob = null
@@ -546,7 +546,7 @@ class PlayerViewModel(
         positionPollingJob = viewModelScope.launch {
             while (isActive) {
                 syncPositionOnly()
-                delay(500L)
+                delay(if (isNowPlayingVisible) 500L else 1000L)
             }
         }
     }
