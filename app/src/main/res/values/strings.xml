@@ -126,10 +126,24 @@
     <string name="you_eq_toggle">Aktifkan ekualiser</string>
     <string name="you_eq_unavailable">Putar satu lagu terlebih dahulu agar mesin ekualiser aktif di perangkat ini.</string>
     <string name="you_eq_presets">Preset</string>
+    <string name="you_eq_open_system">Ekualiser sistem</string>
     <string name="you_sleep_timer_desc">Musik akan otomatis dijeda saat hitungan mundur habis.</string>
     <string name="you_sleep_timer_off">Matikan timer</string>
     <string name="you_about_version">Versi 0.1.0</string>
     <string name="you_about_desc">Pemutar musik streaming Android dengan antarmuka Liquid Glass, lirik sinkron per kata, antrean pintar, dan ekualiser audio bawaan.</string>
+    <string name="about_developer_section">Pengembang</string>
+    <string name="about_developer_name">pai</string>
+    <string name="about_developer_role">Creator &amp; Developer Buzzle Music</string>
+    <string name="about_social_section">Media Sosial</string>
+    <string name="about_social_telegram">Telegram</string>
+    <string name="about_social_telegram_handle">@paikynie</string>
+    <string name="about_social_instagram">Instagram</string>
+    <string name="about_social_instagram_handle">@buzzleqrt</string>
+    <string name="about_donate_section">Dukung &amp; Donasi</string>
+    <string name="about_donate_title">Traktir kopi lewat QRIS</string>
+    <string name="about_donate_desc">Suka pakai Buzzle Music? Dukung pengembangan aplikasi ini dengan scan QRIS di bawah. Ketuk gambar untuk memperbesar.</string>
+    <string name="about_qris_tap_hint">Ketuk QRIS untuk tampilan layar penuh</string>
+    <string name="cd_qris_donate">Kode QRIS donasi</string>
     <string name="action_close">Tutup</string>
 
     <string name="vinyl_collection_title">Koleksi Piringan &amp; Lencana</string>

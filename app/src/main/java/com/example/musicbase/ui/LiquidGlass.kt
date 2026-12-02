@@ -61,6 +61,7 @@ import androidx.compose.ui.util.fastCoerceIn
 import androidx.compose.ui.util.lerp
 import com.example.musicbase.R
 import com.example.musicbase.data.Track
+import com.example.musicbase.data.lyrics.LyricsParser
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
@@ -211,9 +212,13 @@ fun FloatingLiquidGlassMiniPlayer(
                     .clip(CircleShape),
             )
             Spacer(modifier = Modifier.width(10.dp))
+            val displayTitle = remember(track.title, track.artist) {
+                val (cleaned, _) = LyricsParser.cleanQueryMetadata(track.title, track.artist)
+                cleaned.ifBlank { track.title }
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = track.title,
+                    text = displayTitle,
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = Color.White,

@@ -1,7 +1,9 @@
 package com.example.musicbase.player
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -73,7 +75,24 @@ class MusicService : MediaSessionService() {
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .build()
-        AudioSessionRegistry.setSessionId(exoPlayer.audioSessionId)
+
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        val generatedSessionId = audioManager?.generateAudioSessionId() ?: AudioManager.ERROR
+        if (generatedSessionId != AudioManager.ERROR && generatedSessionId > 0) {
+            exoPlayer.audioSessionId = generatedSessionId
+            AudioSessionRegistry.setSessionId(generatedSessionId)
+        } else if (exoPlayer.audioSessionId > 0) {
+            AudioSessionRegistry.setSessionId(exoPlayer.audioSessionId)
+        }
+        exoPlayer.addListener(
+            object : Player.Listener {
+                override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                    if (audioSessionId > 0) {
+                        AudioSessionRegistry.setSessionId(audioSessionId)
+                    }
+                }
+            },
+        )
 
         // Keep Next & Previous always enabled on the media notification, lockscreen, and headset controls
         val sessionPlayer = object : ForwardingPlayer(exoPlayer) {

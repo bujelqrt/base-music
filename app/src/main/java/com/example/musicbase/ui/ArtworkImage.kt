@@ -147,6 +147,8 @@ fun ArtworkImage(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 8.dp,
     placeholderIconSize: Dp = 24.dp,
+    contentScale: ContentScale = ContentScale.Crop,
+    maxDimensionPx: Int = 512,
 ) {
     val context = LocalContext.current
     val uriKey = uri?.toString()?.takeIf { it.isNotBlank() }
@@ -154,17 +156,18 @@ fun ArtworkImage(
     val imageBitmap by produceState<ImageBitmap?>(
         initialValue = uriKey?.let { ArtworkBitmapCache.get(it)?.asImageBitmap() },
         key1 = uriKey,
+        key2 = maxDimensionPx,
     ) {
         if (uri == null || uriKey == null) {
             value = null
             return@produceState
         }
         val cached = ArtworkBitmapCache.get(uriKey)
-        if (cached != null) {
+        if (cached != null && maxOf(cached.width, cached.height) >= minOf(maxDimensionPx, 512)) {
             value = cached.asImageBitmap()
             return@produceState
         }
-        val loaded = loadBitmapSafe(context.applicationContext, uri, uriKey)
+        val loaded = loadBitmapSafe(context.applicationContext, uri, uriKey, maxDimensionPx)
         value = loaded?.asImageBitmap()
     }
 
@@ -178,7 +181,7 @@ fun ArtworkImage(
             Image(
                 bitmap = bitmap,
                 contentDescription = contentDescription,
-                contentScale = ContentScale.Crop,
+                contentScale = contentScale,
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
@@ -201,6 +204,7 @@ private suspend fun loadBitmapSafe(
     context: Context,
     uri: Uri,
     cacheKey: String,
+    maxDimensionPx: Int = 512,
 ): Bitmap? = withContext(Dispatchers.IO) {
     try {
         val bytes = when (uri.scheme?.lowercase()) {
@@ -209,7 +213,7 @@ private suspend fun loadBitmapSafe(
             else -> null
         } ?: return@withContext null
 
-        val decoded = decodeSampledBitmap(bytes, maxDimensionPx = 512) ?: return@withContext null
+        val decoded = decodeSampledBitmap(bytes, maxDimensionPx = maxDimensionPx) ?: return@withContext null
         ArtworkBitmapCache.put(cacheKey, decoded)
         decoded
     } catch (e: CancellationException) {

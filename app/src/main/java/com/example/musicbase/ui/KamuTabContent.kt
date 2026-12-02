@@ -1,5 +1,7 @@
 package com.example.musicbase.ui
 
+import android.content.Intent
+import android.media.audiofx.AudioEffect
 import android.net.Uri
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -20,6 +22,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,6 +32,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -59,10 +63,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -80,6 +86,7 @@ import com.example.musicbase.data.stats.VinylBadgeId
 import com.example.musicbase.data.stats.VinylMilestoneLogic
 import com.example.musicbase.data.stats.VinylMilestoneSummary
 import com.example.musicbase.data.stats.VinylTier
+import com.example.musicbase.player.AudioSessionRegistry
 import com.example.musicbase.player.EqualizerUiState
 import com.example.musicbase.player.PlayerUiState
 import com.example.musicbase.player.formatDuration
@@ -87,8 +94,10 @@ import java.util.Locale
 
 private enum class KamuSubView {
     ROOT,
+    VINYL,
     HISTORY,
     STATS,
+    ABOUT,
 }
 
 @Composable
@@ -108,21 +117,15 @@ fun KamuTabContent(
     onOpenSettings: () -> Unit,
 ) {
     var activeSubView by rememberSaveable { mutableStateOf(KamuSubView.ROOT) }
-    var showVinylDialog by rememberSaveable { mutableStateOf(false) }
     var showEqualizerDialog by rememberSaveable { mutableStateOf(false) }
     var showSleepTimerDialog by rememberSaveable { mutableStateOf(false) }
-    var showAboutDialog by rememberSaveable { mutableStateOf(false) }
 
     val vinylSummary = remember(uiState.listeningStats) {
         VinylMilestoneLogic.evaluate(uiState.listeningStats)
     }
-
-    if (showVinylDialog) {
-        VinylCollectionDialog(
-            summary = vinylSummary,
-            isPlaying = uiState.isPlaying,
-            onDismiss = { showVinylDialog = false },
-        )
+    val vinylCenterArtworkUri = remember(uiState.currentTrack?.artworkUri, uiState.recentTracks) {
+        uiState.currentTrack?.artworkUri
+            ?: uiState.recentTracks.firstOrNull()?.thumbnailUrl?.let(Uri::parse)
     }
 
     if (showEqualizerDialog) {
@@ -147,10 +150,6 @@ fun KamuTabContent(
         )
     }
 
-    if (showAboutDialog) {
-        AboutAppDialog(onDismiss = { showAboutDialog = false })
-    }
-
     val topGlow = lerpColor(ambientColor, baseBackgroundColor, 0.48f)
 
     Box(
@@ -167,6 +166,15 @@ fun KamuTabContent(
             ),
     ) {
         when (activeSubView) {
+            KamuSubView.VINYL -> KamuVinylCollectionView(
+                summary = vinylSummary,
+                totalListenMs = uiState.listeningStats.totalListenMs,
+                artworkUri = vinylCenterArtworkUri,
+                isPlaying = uiState.isPlaying,
+                bottomContentPadding = bottomContentPadding,
+                onBack = { activeSubView = KamuSubView.ROOT },
+            )
+
             KamuSubView.HISTORY -> KamuHistoryView(
                 recentTracks = uiState.recentTracks,
                 bottomContentPadding = bottomContentPadding,
@@ -181,6 +189,11 @@ fun KamuTabContent(
                 onBack = { activeSubView = KamuSubView.ROOT },
                 onPlayTrack = onPlaySavedTrack,
                 onResetStats = onClearStats,
+            )
+
+            KamuSubView.ABOUT -> KamuAboutView(
+                bottomContentPadding = bottomContentPadding,
+                onBack = { activeSubView = KamuSubView.ROOT },
             )
 
             KamuSubView.ROOT -> {
@@ -208,13 +221,13 @@ fun KamuTabContent(
                         )
                     }
 
-                    // Living animated Vinyl Milestone & Badges Hero Card
+                    // Ultra-minimal living Vinyl Hero Card (unified dark frosted glass)
                     item(key = "kamu_vinyl_hero") {
                         VinylMilestoneHeroCard(
                             summary = vinylSummary,
-                            totalListenMs = stats.totalListenMs,
+                            artworkUri = vinylCenterArtworkUri,
                             isPlaying = uiState.isPlaying,
-                            onClick = { showVinylDialog = true },
+                            onClick = { activeSubView = KamuSubView.VINYL },
                         )
                     }
 
@@ -285,7 +298,7 @@ fun KamuTabContent(
                                 iconRes = R.drawable.ic_info,
                                 title = stringResource(R.string.you_menu_about),
                                 badgeText = null,
-                                onClick = { showAboutDialog = true },
+                                onClick = { activeSubView = KamuSubView.ABOUT },
                             )
                         }
                     }
@@ -336,6 +349,7 @@ private fun vinylBadgeDesc(id: VinylBadgeId): String = when (id) {
 @Composable
 private fun AnimatedVinylDisc(
     tier: VinylTier,
+    artworkUri: Uri?,
     isPlaying: Boolean,
     size: Dp,
     modifier: Modifier = Modifier,
@@ -347,7 +361,7 @@ private fun AnimatedVinylDisc(
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
             animation = tween(
-                durationMillis = if (isPlaying) 3_600 else 11_000,
+                durationMillis = if (isPlaying) 4_200 else 14_000,
                 easing = LinearEasing,
             ),
             repeatMode = RepeatMode.Restart,
@@ -355,150 +369,119 @@ private fun AnimatedVinylDisc(
         label = "vinyl_spin",
     )
     val auraPulse by infinite.animateFloat(
-        initialValue = 0.22f,
-        targetValue = if (isPlaying) 0.52f else 0.34f,
+        initialValue = 0.16f,
+        targetValue = if (isPlaying) 0.42f else 0.24f,
         animationSpec = infiniteRepeatable(
             animation = tween(
-                durationMillis = if (isPlaying) 1_400 else 2_400,
+                durationMillis = if (isPlaying) 1_600 else 2_600,
                 easing = FastOutSlowInEasing,
             ),
             repeatMode = RepeatMode.Reverse,
         ),
         label = "vinyl_aura_pulse",
     )
-    val tonearmAngle by animateFloatAsState(
-        targetValue = if (isPlaying) 24f else 4f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 260f),
-        label = "vinyl_tonearm",
-    )
 
-    Canvas(modifier = modifier.size(size)) {
-        val discCenter = Offset(this.size.width * 0.46f, this.size.height * 0.52f)
-        val discRadius = minOf(this.size.width, this.size.height) * 0.42f
+    val labelSize = size * 0.37f
+    val spindleSize = (size * 0.10f).coerceAtLeast(6.dp)
 
-        // Breathing metallic halo behind the vinyl
-        val haloRadius = discRadius * 1.28f
-        drawCircle(
-            brush = Brush.radialGradient(
-                colorStops = arrayOf(
-                    0.0f to accentLight.copy(alpha = auraPulse),
-                    0.65f to accentDark.copy(alpha = auraPulse * 0.45f),
-                    1.0f to Color.Transparent,
-                ),
-                center = discCenter,
-                radius = haloRadius,
-            ),
-            radius = haloRadius,
-            center = discCenter,
-        )
+    Box(
+        modifier = modifier.size(size),
+        contentAlignment = Alignment.Center,
+    ) {
+        // Outer vinyl body, concentric grooves, breathing halo & rotating specular light glare
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val center = Offset(this.size.width * 0.5f, this.size.height * 0.5f)
+            val discRadius = minOf(this.size.width, this.size.height) * 0.46f
 
-        // Rotating vinyl record body, grooves, specular light glare & metallic center label
-        rotate(degrees = spinAngle, pivot = discCenter) {
+            val haloRadius = discRadius * 1.18f
             drawCircle(
-                color = Color(0xFF101319),
-                radius = discRadius,
-                center = discCenter,
-            )
-
-            // Rotating specular metallic sweep glare across grooves
-            drawCircle(
-                brush = Brush.sweepGradient(
+                brush = Brush.radialGradient(
                     colorStops = arrayOf(
-                        0.0f to Color.Transparent,
-                        0.12f to Color.White.copy(alpha = 0.20f),
-                        0.22f to Color.Transparent,
-                        0.50f to Color.Transparent,
-                        0.62f to accentLight.copy(alpha = 0.22f),
-                        0.72f to Color.Transparent,
+                        0.0f to accentLight.copy(alpha = auraPulse),
+                        0.68f to accentDark.copy(alpha = auraPulse * 0.35f),
                         1.0f to Color.Transparent,
                     ),
-                    center = discCenter,
+                    center = center,
+                    radius = haloRadius,
                 ),
-                radius = discRadius,
-                center = discCenter,
+                radius = haloRadius,
+                center = center,
             )
 
-            // Concentric micro-grooves
-            val grooveStroke = 0.9.dp.toPx()
-            listOf(0.86f, 0.74f, 0.62f, 0.50f).forEachIndexed { idx, frac ->
+            rotate(degrees = spinAngle, pivot = center) {
                 drawCircle(
-                    color = Color.White.copy(alpha = if (idx % 2 == 0) 0.14f else 0.08f),
-                    radius = discRadius * frac,
-                    center = discCenter,
-                    style = Stroke(width = grooveStroke),
+                    color = Color(0xFF0E1016),
+                    radius = discRadius,
+                    center = center,
+                )
+
+                // Soft twin specular light bands catching the spinning grooves
+                drawCircle(
+                    brush = Brush.sweepGradient(
+                        colorStops = arrayOf(
+                            0.0f to Color.Transparent,
+                            0.10f to Color.White.copy(alpha = 0.18f),
+                            0.20f to Color.Transparent,
+                            0.50f to Color.Transparent,
+                            0.60f to accentLight.copy(alpha = 0.20f),
+                            0.70f to Color.Transparent,
+                            1.0f to Color.Transparent,
+                        ),
+                        center = center,
+                    ),
+                    radius = discRadius,
+                    center = center,
+                )
+
+                // Realistic subtle concentric vinyl grooves
+                val grooveStroke = 0.8.dp.toPx()
+                listOf(0.88f, 0.77f, 0.66f, 0.55f).forEachIndexed { idx, frac ->
+                    drawCircle(
+                        color = Color.White.copy(alpha = if (idx % 2 == 0) 0.12f else 0.06f),
+                        radius = discRadius * frac,
+                        center = center,
+                        style = Stroke(width = grooveStroke),
+                    )
+                }
+
+                // Crisp metallic rim
+                drawCircle(
+                    color = accentLight.copy(alpha = 0.42f),
+                    radius = discRadius - 0.7.dp.toPx(),
+                    center = center,
+                    style = Stroke(width = 1.1.dp.toPx()),
                 )
             }
-
-            // Outer rim highlight
-            drawCircle(
-                color = accentLight.copy(alpha = 0.45f),
-                radius = discRadius - 0.8.dp.toPx(),
-                center = discCenter,
-                style = Stroke(width = 1.2.dp.toPx()),
-            )
-
-            // Center metallic label
-            val labelR = discRadius * 0.35f
-            drawCircle(
-                brush = Brush.linearGradient(
-                    colors = listOf(accentLight, accentDark),
-                    start = Offset(discCenter.x - labelR, discCenter.y - labelR),
-                    end = Offset(discCenter.x + labelR, discCenter.y + labelR),
-                ),
-                radius = labelR,
-                center = discCenter,
-            )
-
-            // Tiny rotating shine dot on label so 360-degree spin is effortlessly readable
-            drawCircle(
-                color = Color.White.copy(alpha = 0.72f),
-                radius = labelR * 0.18f,
-                center = Offset(discCenter.x + labelR * 0.48f, discCenter.y - labelR * 0.22f),
-            )
-
-            // Center spindle pinhole
-            drawCircle(
-                color = Color(0xFF0C0E13),
-                radius = discRadius * 0.09f,
-                center = discCenter,
-            )
-            drawCircle(
-                color = Color.White.copy(alpha = 0.55f),
-                radius = discRadius * 0.09f,
-                center = discCenter,
-                style = Stroke(width = 0.8.dp.toPx()),
-            )
         }
 
-        // Animated tonearm swinging onto the groove when playing
-        val pivot = Offset(this.size.width * 0.88f, this.size.height * 0.16f)
-        rotate(degrees = tonearmAngle, pivot = pivot) {
-            val armEnd = Offset(pivot.x - discRadius * 0.10f, pivot.y + discRadius * 1.15f)
-            val tipEnd = Offset(armEnd.x - discRadius * 0.18f, armEnd.y + discRadius * 0.20f)
-            drawLine(
-                color = Color.White.copy(alpha = 0.82f),
-                start = pivot,
-                end = armEnd,
-                strokeWidth = 2.1.dp.toPx(),
-                cap = StrokeCap.Round,
-            )
-            drawLine(
-                color = accentLight,
-                start = armEnd,
-                end = tipEnd,
-                strokeWidth = 3.0.dp.toPx(),
-                cap = StrokeCap.Round,
-            )
-            drawCircle(
-                color = Color(0xFF232732),
-                radius = 4.2.dp.toPx(),
-                center = pivot,
-            )
-            drawCircle(
-                color = Color.White.copy(alpha = 0.85f),
-                radius = 4.2.dp.toPx(),
-                center = pivot,
-                style = Stroke(width = 1.2.dp.toPx()),
+        // Rotating center record label (uses live album artwork when available, metallic gradient otherwise)
+        Box(
+            modifier = Modifier
+                .size(labelSize)
+                .graphicsLayer { rotationZ = spinAngle }
+                .clip(CircleShape)
+                .background(
+                    Brush.linearGradient(colors = listOf(accentLight, accentDark)),
+                )
+                .border(1.2.dp, accentLight.copy(alpha = 0.65f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (artworkUri != null) {
+                ArtworkImage(
+                    uri = artworkUri,
+                    contentDescription = null,
+                    cornerRadius = labelSize / 2,
+                    placeholderIconSize = 14.dp,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            // Center spindle pinhole
+            Box(
+                modifier = Modifier
+                    .size(spindleSize)
+                    .clip(CircleShape)
+                    .background(Color(0xFF0C0E13))
+                    .border(0.8.dp, Color.White.copy(alpha = 0.55f), CircleShape),
             )
         }
     }
@@ -507,7 +490,7 @@ private fun AnimatedVinylDisc(
 @Composable
 private fun VinylMilestoneHeroCard(
     summary: VinylMilestoneSummary,
-    totalListenMs: Long,
+    artworkUri: Uri?,
     isPlaying: Boolean,
     onClick: () -> Unit,
 ) {
@@ -517,76 +500,42 @@ private fun VinylMilestoneHeroCard(
         animationSpec = tween(550),
         label = "vinyl_progress",
     )
-    val nextTierName = summary.nextTier?.let { vinylTierLabel(it) }
-    val subtitleText = if (nextTierName != null && summary.nextTier != null) {
-        "${summary.totalPlays} / ${summary.nextTier.minPlays} lagu menuju $nextTierName"
+    val nextTierShort = summary.nextTier?.let { vinylTierLabel(it).removePrefix("Piringan ") }
+    val subtitleText = if (nextTierShort != null && summary.nextTier != null) {
+        "${summary.totalPlays} / ${summary.nextTier.minPlays} lagu menuju $nextTierShort"
     } else {
         stringResource(R.string.vinyl_max_tier)
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(
-                        accentDark.copy(alpha = 0.28f),
-                        Color.White.copy(alpha = 0.06f),
-                    ),
-                ),
-            )
-            .border(
-                width = 0.8.dp,
-                color = accentLight.copy(alpha = 0.26f),
-                shape = RoundedCornerShape(22.dp),
-            )
-            .clickable(onClick = onClick)
-            .padding(16.dp),
-    ) {
+    KamuGlassCard {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             AnimatedVinylDisc(
                 tier = summary.currentTier,
+                artworkUri = artworkUri,
                 isPlaying = isPlaying,
-                size = 76.dp,
+                size = 64.dp,
             )
             Spacer(modifier = Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = vinylTierLabel(summary.currentTier),
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (isPlaying) {
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(accentLight.copy(alpha = 0.22f))
-                                .padding(horizontal = 8.dp, vertical = 2.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.vinyl_status_spinning),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = accentLight,
-                            )
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = vinylTierLabel(summary.currentTier),
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(modifier = Modifier.height(3.dp))
                 Text(
                     text = subtitleText,
-                    fontSize = 12.sp,
-                    color = Color.White.copy(alpha = 0.72f),
+                    fontSize = 13.sp,
+                    color = Color.White.copy(alpha = 0.62f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -594,14 +543,14 @@ private fun VinylMilestoneHeroCard(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(6.dp)
+                        .height(3.dp)
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.12f)),
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(animatedProgress.coerceIn(0.04f, 1f))
-                            .height(6.dp)
+                            .height(3.dp)
                             .clip(CircleShape)
                             .background(
                                 Brush.horizontalGradient(
@@ -610,222 +559,221 @@ private fun VinylMilestoneHeroCard(
                             ),
                     )
                 }
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "${ListeningStatsLogic.formatDurationSummary(totalListenMs)} \u2022 ${summary.unlockedCount}/${summary.badges.size} lencana",
-                    fontSize = 11.sp,
-                    color = Color.White.copy(alpha = 0.56f),
-                )
             }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(items = summary.badges, key = { it.id.name }) { badge ->
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(
-                            if (badge.unlocked) accentLight.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.05f),
-                        )
-                        .border(
-                            width = 0.7.dp,
-                            color = if (badge.unlocked) accentLight.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.10f),
-                            shape = RoundedCornerShape(50),
-                        )
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(if (badge.unlocked) accentLight else Color.White.copy(alpha = 0.25f)),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = vinylBadgeLabel(badge.id),
-                        fontSize = 11.sp,
-                        fontWeight = if (badge.unlocked) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (badge.unlocked) Color.White else Color.White.copy(alpha = 0.46f),
-                    )
-                }
-            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Icon(
+                painter = painterResource(R.drawable.ic_chevron_right),
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.42f),
+                modifier = Modifier.size(20.dp),
+            )
         }
     }
 }
 
 @Composable
-private fun VinylCollectionDialog(
+private fun KamuVinylCollectionView(
     summary: VinylMilestoneSummary,
+    totalListenMs: Long,
+    artworkUri: Uri?,
     isPlaying: Boolean,
-    onDismiss: () -> Unit,
+    bottomContentPadding: Dp,
+    onBack: () -> Unit,
 ) {
     val (accentLight, accentDark) = vinylTierColors(summary.currentTier)
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
+    val animatedProgress by animateFloatAsState(
+        targetValue = summary.progressFraction,
+        animationSpec = tween(550),
+        label = "vinyl_page_progress",
+    )
+    val nextTierName = summary.nextTier?.let { vinylTierLabel(it) }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        KamuSubHeader(
+            title = stringResource(R.string.vinyl_collection_title),
+            actionLabel = null,
+            onBack = onBack,
+            onAction = null,
+        )
+
         LazyColumn(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp)
-                .clip(RoundedCornerShape(26.dp))
-                .background(Color(0xFF13161E))
-                .border(0.8.dp, accentLight.copy(alpha = 0.22f), RoundedCornerShape(26.dp))
-                .padding(20.dp)
-                .navigationBarsPadding(),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 8.dp,
+                bottom = bottomContentPadding,
+            ),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            item(key = "vc_header") {
+            // Hero centerpiece spinning vinyl
+            item(key = "vp_hero") {
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
+                    AnimatedVinylDisc(
+                        tier = summary.currentTier,
+                        artworkUri = artworkUri,
+                        isPlaying = isPlaying,
+                        size = 148.dp,
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
                     Text(
-                        text = stringResource(R.string.vinyl_collection_title),
-                        fontSize = 18.sp,
+                        text = vinylTierLabel(summary.currentTier),
+                        fontSize = 22.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.White,
                     )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    AnimatedVinylDisc(
-                        tier = summary.currentTier,
-                        isPlaying = isPlaying,
-                        size = 116.dp,
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = vinylTierLabel(summary.currentTier),
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = accentLight,
-                    )
-                    Text(
-                        text = "${summary.totalPlays} lagu diputar",
+                        text = if (nextTierName != null && summary.nextTier != null) {
+                            "${summary.totalPlays} / ${summary.nextTier.minPlays} lagu menuju $nextTierName \u2022 ${ListeningStatsLogic.formatDurationSummary(totalListenMs)}"
+                        } else {
+                            "${summary.totalPlays} lagu \u2022 ${ListeningStatsLogic.formatDurationSummary(totalListenMs)}"
+                        },
                         fontSize = 13.sp,
-                        color = Color.White.copy(alpha = 0.65f),
+                        color = Color.White.copy(alpha = 0.62f),
+                        textAlign = TextAlign.Center,
                     )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.72f)
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.12f)),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(animatedProgress.coerceIn(0.04f, 1f))
+                                .height(4.dp)
+                                .clip(CircleShape)
+                                .background(Brush.horizontalGradient(listOf(accentDark, accentLight))),
+                        )
+                    }
                 }
             }
 
-            item(key = "vc_tiers_title") {
-                Text(
-                    text = stringResource(R.string.vinyl_tiers_section),
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White.copy(alpha = 0.85f),
-                )
-            }
-
-            item(key = "vc_tiers_row") {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(items = VinylTier.entries, key = { it.id }) { tier ->
-                        val unlocked = summary.totalPlays >= tier.minPlays
-                        val (tLight, _) = vinylTierColors(tier)
-                        Column(
+            // 5 equal-width unclipped tiers inside one sleek glass card
+            item(key = "vp_tiers") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.vinyl_tiers_section),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White.copy(alpha = 0.78f),
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                    KamuGlassCard {
+                        Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(
-                                    if (unlocked) tLight.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.04f),
-                                )
-                                .border(
-                                    width = 0.8.dp,
-                                    color = if (tier == summary.currentTier) tLight else Color.White.copy(alpha = 0.10f),
-                                    shape = RoundedCornerShape(14.dp),
-                                )
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Text(
-                                text = vinylTierLabel(tier).removePrefix("Piringan "),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (unlocked) tLight else Color.White.copy(alpha = 0.40f),
-                            )
-                            Text(
-                                text = "${tier.minPlays}+",
-                                fontSize = 11.sp,
-                                color = Color.White.copy(alpha = if (unlocked) 0.72f else 0.32f),
-                            )
+                            VinylTier.entries.forEach { tier ->
+                                val unlocked = summary.totalPlays >= tier.minPlays
+                                val isCurrent = tier == summary.currentTier
+                                val (tLight, _) = vinylTierColors(tier)
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(
+                                            if (isCurrent) tLight.copy(alpha = 0.16f) else Color.Transparent,
+                                        )
+                                        .padding(vertical = 8.dp, horizontal = 2.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (unlocked) tLight else Color.White.copy(alpha = 0.18f),
+                                            ),
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = vinylTierLabel(tier).removePrefix("Piringan "),
+                                        fontSize = 11.sp,
+                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (unlocked) Color.White else Color.White.copy(alpha = 0.40f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "${tier.minPlays}+",
+                                        fontSize = 10.sp,
+                                        color = Color.White.copy(alpha = if (unlocked) 0.62f else 0.30f),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            item(key = "vc_badges_title") {
-                Text(
-                    text = "${stringResource(R.string.vinyl_badges_section)} (${summary.unlockedCount}/${summary.badges.size})",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White.copy(alpha = 0.85f),
-                )
-            }
-
-            items(items = summary.badges.chunked(2), key = { row -> row.joinToString { it.id.name } }) { pair ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    pair.forEach { badge ->
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(
-                                    if (badge.unlocked) accentDark.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.04f),
-                                )
-                                .border(
-                                    width = 0.8.dp,
-                                    color = if (badge.unlocked) accentLight.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.09f),
-                                    shape = RoundedCornerShape(14.dp),
-                                )
-                                .padding(12.dp),
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+            // Editorial borderless list of all 6 badges inside one unified glass card
+            item(key = "vp_badges") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "${stringResource(R.string.vinyl_badges_section)} (${summary.unlockedCount}/${summary.badges.size})",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White.copy(alpha = 0.78f),
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                    KamuGlassCard {
+                        summary.badges.forEachIndexed { idx, badge ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(8.dp)
+                                        .size(10.dp)
                                         .clip(CircleShape)
-                                        .background(if (badge.unlocked) accentLight else Color.White.copy(alpha = 0.24f)),
+                                        .background(
+                                            if (badge.unlocked) accentLight else Color.White.copy(alpha = 0.18f),
+                                        ),
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = vinylBadgeLabel(badge.id),
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (badge.unlocked) Color.White else Color.White.copy(alpha = 0.45f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                Spacer(modifier = Modifier.width(14.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = vinylBadgeLabel(badge.id),
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (badge.unlocked) Color.White else Color.White.copy(alpha = 0.48f),
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = vinylBadgeDesc(badge.id),
+                                        fontSize = 12.sp,
+                                        color = Color.White.copy(alpha = if (badge.unlocked) 0.62f else 0.36f),
+                                    )
+                                }
+                                if (badge.unlocked) {
+                                    Text(
+                                        text = "\u2713",
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = accentLight,
+                                    )
+                                }
+                            }
+                            if (idx < summary.badges.lastIndex) {
+                                HorizontalDivider(
+                                    color = Color.White.copy(alpha = 0.08f),
+                                    modifier = Modifier.padding(horizontal = 16.dp),
                                 )
                             }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = vinylBadgeDesc(badge.id),
-                                fontSize = 11.sp,
-                                lineHeight = 15.sp,
-                                color = Color.White.copy(alpha = if (badge.unlocked) 0.72f else 0.36f),
-                            )
                         }
-                    }
-                    if (pair.size == 1) {
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
-                }
-            }
-
-            item(key = "vc_close") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    TextButton(onClick = onDismiss) {
-                        Text(
-                            text = stringResource(R.string.action_close),
-                            color = Color.White,
-                            fontWeight = FontWeight.SemiBold,
-                        )
                     }
                 }
             }
@@ -1366,10 +1314,44 @@ private fun EqualizerDialog(
             }
 
             Spacer(modifier = Modifier.height(12.dp))
+            val context = LocalContext.current
+            val systemEqIntent = remember {
+                Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).apply {
+                    putExtra(AudioEffect.EXTRA_AUDIO_SESSION, AudioSessionRegistry.currentSessionId())
+                    putExtra(AudioEffect.EXTRA_PACKAGE_NAME, context.packageName)
+                    putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
+                }
+            }
+            val hasSystemEq = remember(systemEqIntent) {
+                systemEqIntent.resolveActivity(context.packageManager) != null
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (hasSystemEq) {
+                    TextButton(
+                        onClick = {
+                            try {
+                                systemEqIntent.putExtra(
+                                    AudioEffect.EXTRA_AUDIO_SESSION,
+                                    AudioSessionRegistry.currentSessionId(),
+                                )
+                                context.startActivity(systemEqIntent)
+                            } catch (_: Exception) {
+                            }
+                        },
+                    ) {
+                        Text(
+                            text = stringResource(R.string.you_eq_open_system),
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                } else {
+                    Spacer(modifier = Modifier.width(1.dp))
+                }
                 TextButton(onClick = onDismiss) {
                     Text(
                         text = stringResource(R.string.action_close),
@@ -1454,58 +1436,352 @@ private fun SleepTimerDialog(
     )
 }
 
+private const val ABOUT_TELEGRAM_URL = "https://t.me/paikynie"
+private const val ABOUT_INSTAGRAM_URL = "https://www.instagram.com/buzzleqrt"
+private const val ABOUT_QRIS_IMAGE_URL = "https://cdn.zass.in/nAwmTnooLP.png"
+
 @Composable
-private fun AboutAppDialog(
-    onDismiss: () -> Unit,
+private fun KamuAboutView(
+    bottomContentPadding: Dp,
+    onBack: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Color(0xFF151820),
-        titleContentColor = Color.White,
-        textContentColor = Color.White.copy(alpha = 0.78f),
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
+    val context = LocalContext.current
+    var showFullQris by rememberSaveable { mutableStateOf(false) }
+
+    val versionLabel = remember(context) {
+        val rawVersion = try {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        } catch (_: Exception) {
+            null
+        }
+        if (!rawVersion.isNullOrBlank()) "Versi $rawVersion" else "Versi 0.1.0"
+    }
+    val qrisUri = remember { Uri.parse(ABOUT_QRIS_IMAGE_URL) }
+
+    fun openExternalUrl(url: String) {
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (_: Exception) {
+        }
+    }
+
+    if (showFullQris) {
+        Dialog(
+            onDismissRequest = { showFullQris = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Color(0xFF13161E))
+                    .border(0.8.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(24.dp))
+                    .padding(16.dp)
+                    .navigationBarsPadding(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                ArtworkImage(
+                    uri = qrisUri,
+                    contentDescription = stringResource(R.string.cd_qris_donate),
+                    cornerRadius = 16.dp,
+                    placeholderIconSize = 40.dp,
+                    contentScale = ContentScale.Fit,
+                    maxDimensionPx = 1024,
                     modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color.White),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_launcher_foreground),
-                        contentDescription = null,
-                        tint = Color.Black,
-                        modifier = Modifier.size(44.dp),
+                        .fillMaxWidth()
+                        .aspectRatio(12f / 17f),
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                TextButton(onClick = { showFullQris = false }) {
+                    Text(
+                        text = stringResource(R.string.action_close),
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
                     )
                 }
-                Spacer(modifier = Modifier.width(12.dp))
-                Column {
+            }
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        KamuSubHeader(
+            title = stringResource(R.string.you_menu_about),
+            actionLabel = null,
+            onBack = onBack,
+            onAction = null,
+        )
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 8.dp,
+                bottom = bottomContentPadding,
+            ),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            // App Identity Hero (Logo + Name + Version + Description)
+            item(key = "about_hero") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(84.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(Color.White)
+                            .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(22.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_launcher_foreground),
+                            contentDescription = stringResource(R.string.app_name),
+                            tint = Color.Black,
+                            modifier = Modifier.size(84.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(14.dp))
                     Text(
                         text = stringResource(R.string.app_name),
-                        fontSize = 18.sp,
+                        fontSize = 24.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.White,
                     )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = 0.10f))
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = versionLabel,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White.copy(alpha = 0.78f),
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
                     Text(
-                        text = stringResource(R.string.you_about_version),
-                        fontSize = 12.sp,
-                        color = Color.White.copy(alpha = 0.56f),
+                        text = stringResource(R.string.you_about_desc),
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        color = Color.White.copy(alpha = 0.64f),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp),
                     )
                 }
             }
-        },
-        text = {
-            Text(
-                text = stringResource(R.string.you_about_desc),
-                fontSize = 14.sp,
-                lineHeight = 20.sp,
-            )
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(text = stringResource(R.string.action_close), color = Color.White)
+
+            // Developer / Creator Card
+            item(key = "about_developer") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.about_developer_section),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White.copy(alpha = 0.78f),
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                    KamuGlassCard {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        Brush.linearGradient(
+                                            colors = listOf(
+                                                MaterialTheme.colorScheme.primary,
+                                                Color(0xFF4B5563),
+                                            ),
+                                        ),
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "P",
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF0C0E13),
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.about_developer_name),
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = stringResource(R.string.about_developer_role),
+                                    fontSize = 13.sp,
+                                    color = Color.White.copy(alpha = 0.62f),
+                                )
+                            }
+                        }
+                    }
+                }
             }
-        },
-    )
+
+            // Social Media Links Card
+            item(key = "about_socials") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.about_social_section),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White.copy(alpha = 0.78f),
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                    KamuGlassCard {
+                        AboutSocialRow(
+                            iconRes = R.drawable.ic_telegram,
+                            platform = stringResource(R.string.about_social_telegram),
+                            handle = stringResource(R.string.about_social_telegram_handle),
+                            onClick = { openExternalUrl(ABOUT_TELEGRAM_URL) },
+                        )
+                        HorizontalDivider(
+                            color = Color.White.copy(alpha = 0.08f),
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                        )
+                        AboutSocialRow(
+                            iconRes = R.drawable.ic_instagram,
+                            platform = stringResource(R.string.about_social_instagram),
+                            handle = stringResource(R.string.about_social_instagram_handle),
+                            onClick = { openExternalUrl(ABOUT_INSTAGRAM_URL) },
+                        )
+                    }
+                }
+            }
+
+            // Support & QRIS Donation Card
+            item(key = "about_donate") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.about_donate_section),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White.copy(alpha = 0.78f),
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                    KamuGlassCard {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_qr_code),
+                                    contentDescription = null,
+                                    tint = Color.White.copy(alpha = 0.88f),
+                                    modifier = Modifier.size(22.dp),
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = stringResource(R.string.about_donate_title),
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = stringResource(R.string.about_donate_desc),
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp,
+                                color = Color.White.copy(alpha = 0.64f),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(modifier = Modifier.height(14.dp))
+                            ArtworkImage(
+                                uri = qrisUri,
+                                contentDescription = stringResource(R.string.cd_qris_donate),
+                                cornerRadius = 16.dp,
+                                placeholderIconSize = 36.dp,
+                                contentScale = ContentScale.Fit,
+                                maxDimensionPx = 1024,
+                                modifier = Modifier
+                                    .widthIn(max = 260.dp)
+                                    .fillMaxWidth()
+                                    .aspectRatio(12f / 17f)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable { showFullQris = true },
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = stringResource(R.string.about_qris_tap_hint),
+                                fontSize = 12.sp,
+                                color = Color.White.copy(alpha = 0.50f),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AboutSocialRow(
+    iconRes: Int,
+    platform: String,
+    handle: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 58.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = null,
+            tint = Color.White.copy(alpha = 0.88f),
+            modifier = Modifier.size(22.dp),
+        )
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = platform,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
+            )
+            Text(
+                text = handle,
+                fontSize = 12.sp,
+                color = Color.White.copy(alpha = 0.58f),
+            )
+        }
+        Icon(
+            painter = painterResource(R.drawable.ic_chevron_right),
+            contentDescription = null,
+            tint = Color.White.copy(alpha = 0.42f),
+            modifier = Modifier.size(20.dp),
+        )
+    }
 }
