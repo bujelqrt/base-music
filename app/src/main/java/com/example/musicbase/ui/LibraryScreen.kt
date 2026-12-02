@@ -1,17 +1,13 @@
 package com.example.musicbase.ui
 
 import android.net.Uri
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -58,9 +54,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -69,6 +67,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
 import com.example.musicbase.R
 import com.example.musicbase.data.library.SavedTrack
 import com.example.musicbase.data.youtube.YouTubeHomeSection
@@ -163,9 +162,12 @@ fun LibraryScreen(
         drawContent()
     }
 
-    val nestedScrollConnection = remember {
+    val density = LocalDensity.current
+    val collapseThresholdPx = remember(density) { with(density) { 28.dp.toPx() } }
+    val expandThresholdPx = remember(density) { with(density) { 16.dp.toPx() } }
+
+    val nestedScrollConnection = remember(collapseThresholdPx, expandThresholdPx) {
         var scrollAccumulator = 0f
-        val thresholdPx = 48f
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 val dy = available.y
@@ -174,10 +176,10 @@ fun LibraryScreen(
                     scrollAccumulator = 0f
                 }
                 scrollAccumulator += dy
-                if (scrollAccumulator < -thresholdPx && !isNavCollapsed) {
+                if (scrollAccumulator < -collapseThresholdPx && !isNavCollapsed) {
                     isNavCollapsed = true
                     scrollAccumulator = 0f
-                } else if (scrollAccumulator > thresholdPx && isNavCollapsed) {
+                } else if (scrollAccumulator > expandThresholdPx && isNavCollapsed) {
                     isNavCollapsed = false
                     scrollAccumulator = 0f
                 }
@@ -185,6 +187,16 @@ fun LibraryScreen(
             }
         }
     }
+
+    val morphProgress by animateFloatAsState(
+        targetValue = if (isNavCollapsed) 1f else 0f,
+        animationSpec = spring(
+            dampingRatio = 0.84f,
+            stiffness = 340f,
+        ),
+        label = "liquid_dock_morph",
+    )
+    val safeMorph = morphProgress.coerceIn(0f, 1f)
 
     Scaffold(
         containerColor = backgroundColor,
@@ -292,12 +304,18 @@ fun LibraryScreen(
                 }
             }
 
-            // Soft bottom scrim so artwork refracts cleanly behind the floating liquid glass dock
+            // Soft bottom scrim smoothly scales height with the continuous morph
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(if (!isNavCollapsed && activeTrack != null) 210.dp else 112.dp)
+                    .height(
+                        if (activeTrack != null) {
+                            lerp(210.dp, 108.dp, safeMorph)
+                        } else {
+                            lerp(112.dp, 100.dp, safeMorph)
+                        },
+                    )
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
@@ -308,102 +326,94 @@ fun LibraryScreen(
                     ),
             )
 
-            // Floating Liquid Glass Dock with scroll-down collapse morph
-            AnimatedContent(
-                targetState = isNavCollapsed,
-                transitionSpec = {
-                    (fadeIn(tween(220)) + slideInVertically(tween(240)) { it / 4 }) togetherWith
-                        (fadeOut(tween(180)) + slideOutVertically(tween(180)) { it / 4 })
-                },
-                label = "floating_liquid_dock_morph",
+            // Continuous Spring Morphing Floating Liquid Glass Dock
+            BoxWithConstraints(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 10.dp),
-            ) { collapsed ->
-                if (collapsed) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        val activeDest = NavDestinations[selectedNav.coerceIn(0, NavDestinations.lastIndex)]
+            ) {
+                val totalWidth = maxWidth
+                val collapsedCircleSize = 60.dp
+                val dockGap = 10.dp
+                val navWidth = lerp(totalWidth, collapsedCircleSize, safeMorph)
+                val miniTargetCollapsedWidth = (totalWidth - collapsedCircleSize - dockGap)
+                    .coerceAtLeast(160.dp)
+                val miniWidth = lerp(totalWidth, miniTargetCollapsedWidth, safeMorph)
+                val miniBottomPad = lerp(74.dp, 0.dp, safeMorph)
+                val shuffleBottomPad = lerp(148.dp, 8.dp, safeMorph)
+                val shuffleAlpha = (1f - safeMorph * 1.7f).coerceIn(0f, 1f)
+                val dockHeight = if (activeTrack != null) {
+                    lerp(194.dp, collapsedCircleSize, safeMorph)
+                } else {
+                    lerp(64.dp, collapsedCircleSize, safeMorph)
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(dockHeight),
+                ) {
+                    if (activeTrack != null && shuffleAlpha > 0.02f) {
                         FloatingGlassCircleButton(
                             backdrop = contentBackdrop,
-                            iconRes = activeDest.iconRes,
-                            contentDescription = stringResource(activeDest.labelRes),
-                            isActive = false,
-                            size = 60.dp,
-                            iconSize = 24.dp,
-                            onClick = { isNavCollapsed = false },
+                            iconRes = R.drawable.ic_shuffle,
+                            contentDescription = stringResource(
+                                if (uiState.isShuffleEnabled) {
+                                    R.string.cd_shuffle_on
+                                } else {
+                                    R.string.cd_shuffle_off
+                                },
+                            ),
+                            isActive = uiState.isShuffleEnabled,
+                            onClick = onToggleShuffle,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(bottom = shuffleBottomPad)
+                                .graphicsLayer {
+                                    alpha = shuffleAlpha
+                                    val s = 0.65f + 0.35f * shuffleAlpha
+                                    scaleX = s
+                                    scaleY = s
+                                },
                         )
-                        if (activeTrack != null) {
-                            FloatingLiquidGlassMiniPlayer(
-                                backdrop = contentBackdrop,
-                                track = activeTrack,
-                                isPlaying = uiState.isPlaying,
-                                isLiked = uiState.isCurrentTrackLiked,
-                                positionMs = uiState.positionMs,
-                                durationMs = uiState.durationMs,
-                                compact = true,
-                                onToggleLike = onToggleLikeCurrent,
-                                onTogglePlayPause = onTogglePlayPause,
-                                onSkipNext = onSkipNext,
-                                onClick = onOpenNowPlaying,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
                     }
-                } else {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        if (activeTrack != null) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End,
-                            ) {
-                                FloatingGlassCircleButton(
-                                    backdrop = contentBackdrop,
-                                    iconRes = R.drawable.ic_shuffle,
-                                    contentDescription = stringResource(
-                                        if (uiState.isShuffleEnabled) {
-                                            R.string.cd_shuffle_on
-                                        } else {
-                                            R.string.cd_shuffle_off
-                                        },
-                                    ),
-                                    isActive = uiState.isShuffleEnabled,
-                                    onClick = onToggleShuffle,
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(10.dp))
-                            FloatingLiquidGlassMiniPlayer(
-                                backdrop = contentBackdrop,
-                                track = activeTrack,
-                                isPlaying = uiState.isPlaying,
-                                isLiked = uiState.isCurrentTrackLiked,
-                                positionMs = uiState.positionMs,
-                                durationMs = uiState.durationMs,
-                                compact = false,
-                                onToggleLike = onToggleLikeCurrent,
-                                onTogglePlayPause = onTogglePlayPause,
-                                onSkipNext = onSkipNext,
-                                onClick = onOpenNowPlaying,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Spacer(modifier = Modifier.height(10.dp))
-                        }
 
-                        FloatingLiquidGlassNavBar(
+                    if (activeTrack != null) {
+                        FloatingLiquidGlassMiniPlayer(
                             backdrop = contentBackdrop,
-                            destinations = NavDestinations,
-                            selectedIndex = selectedNav,
-                            onSelect = { index ->
-                                selectedNav = index
-                                isNavCollapsed = false
-                            },
+                            track = activeTrack,
+                            isPlaying = uiState.isPlaying,
+                            isLiked = uiState.isCurrentTrackLiked,
+                            positionMs = uiState.positionMs,
+                            durationMs = uiState.durationMs,
+                            collapseProgress = safeMorph,
+                            onToggleLike = onToggleLikeCurrent,
+                            onTogglePlayPause = onTogglePlayPause,
+                            onSkipNext = onSkipNext,
+                            onClick = onOpenNowPlaying,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(bottom = miniBottomPad)
+                                .width(miniWidth),
                         )
                     }
+
+                    MorphingLiquidGlassNavBar(
+                        backdrop = contentBackdrop,
+                        destinations = NavDestinations,
+                        selectedIndex = selectedNav,
+                        collapseProgress = safeMorph,
+                        onSelect = { index ->
+                            selectedNav = index
+                            isNavCollapsed = false
+                        },
+                        onExpand = { isNavCollapsed = false },
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .width(navWidth),
+                    )
                 }
             }
         }
