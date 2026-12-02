@@ -23,6 +23,7 @@ import com.example.musicbase.data.library.UserLibrarySnapshot
 import com.example.musicbase.data.library.UserLibraryStore
 import com.example.musicbase.data.library.UserPlaylist
 import com.example.musicbase.data.lyrics.LyricsClient
+import com.example.musicbase.data.lyrics.LyricsParser
 import com.example.musicbase.data.lyrics.TrackLyrics
 import com.example.musicbase.data.youtube.HomeFeedCacheStore
 import com.example.musicbase.data.youtube.YouTubeAudioStream
@@ -100,9 +101,17 @@ class PlayerViewModel(
     private var searchSuggestJob: Job? = null
     private var searchCatalogJob: Job? = null
     private var searchOnlineJob: Job? = null
+    private var autoAdvanceJob: Job? = null
     private var lyricsJob: Job? = null
     private var lastLyricsTrackId: Long? = null
+    private var lastAutoEndedTrackId: Long? = null
     private var hasRefreshedHomeFromNetwork: Boolean = false
+    private var appShuffleEnabled: Boolean = false
+    private var appRepeatMode: Int = Player.REPEAT_MODE_OFF
+    private var playbackQueue: List<QueueEntry> = emptyList()
+    private var queueIndex: Int = -1
+    private val visitedQueueIndices = HashSet<Int>()
+    private val playedVideoIds = HashSet<String>()
     private val savedTrackById = HashMap<Long, SavedTrack>()
     private val fallbackStreamsByTrackId = HashMap<Long, List<YouTubeAudioStream>>()
     private val streamAttemptByTrackId = HashMap<Long, Int>()
@@ -117,6 +126,17 @@ class PlayerViewModel(
         override fun onPlaybackStateChanged(playbackState: Int) {
             syncFromController()
             updatePositionPolling()
+            if (playbackState == Player.STATE_ENDED && appRepeatMode != Player.REPEAT_MODE_ONE) {
+                val endedTrackId = _uiState.value.currentTrack?.id
+                if (endedTrackId != null &&
+                    endedTrackId != lastAutoEndedTrackId &&
+                    searchOnlineJob?.isActive != true &&
+                    autoAdvanceJob?.isActive != true
+                ) {
+                    lastAutoEndedTrackId = endedTrackId
+                    advanceToNextTrack()
+                }
+            }
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -124,11 +144,11 @@ class PlayerViewModel(
         }
 
         override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
-            _uiState.update { it.copy(isShuffleEnabled = shuffleModeEnabled) }
+            // Queue shuffle is managed in PlayerViewModel so ExoPlayer's single-item window stays accurate
         }
 
         override fun onRepeatModeChanged(repeatMode: Int) {
-            _uiState.update { it.copy(repeatMode = repeatMode) }
+            // Only REPEAT_MODE_ONE is delegated to ExoPlayer; REPEAT_MODE_ALL wraps playbackQueue
         }
 
         override fun onPositionDiscontinuity(
@@ -197,6 +217,10 @@ class PlayerViewModel(
     }
 
     init {
+        MediaControlCallbackRegistry.register(
+            onSkipNext = ::skipNext,
+            onSkipPrevious = ::skipPrevious,
+        )
         connectToService()
         loadUserLibrary()
     }
@@ -311,7 +335,30 @@ class PlayerViewModel(
     }
 
     fun playSavedTrack(track: SavedTrack) {
-        resolveAndPlayOnline(queryOrUrl = track.videoId, targetVideoId = track.videoId)
+        val state = _uiState.value
+        val contextTracks = state.playlists
+            .firstOrNull { playlist -> playlist.tracks.any { it.videoId == track.videoId } }
+            ?.tracks
+            ?: state.likedTracks.takeIf { list -> list.any { it.videoId == track.videoId } }
+            ?: state.recentTracks.takeIf { list -> list.any { it.videoId == track.videoId } }
+            ?: emptyList()
+
+        val entries = buildList {
+            if (contextTracks.isNotEmpty()) {
+                contextTracks.forEach { add(it.toQueueEntry()) }
+            } else {
+                add(track.toQueueEntry())
+                state.homeSections.forEach { section ->
+                    section.items.forEach { add(it.toQueueEntry()) }
+                }
+            }
+        }
+        seedPlaybackQueue(entries, activeVideoId = track.videoId)
+        resolveAndPlayOnline(
+            queryOrUrl = track.videoId,
+            targetVideoId = track.videoId,
+            preserveQueue = true,
+        )
     }
 
     private fun connectToService() {
@@ -595,10 +642,32 @@ class PlayerViewModel(
     }
 
     fun playYouTubeItem(item: YouTubeSearchItem) {
-        resolveAndPlayOnline(queryOrUrl = item.videoId, targetVideoId = item.videoId)
+        val state = _uiState.value
+        val fromSearch = state.searchResults.any { it.videoId == item.videoId }
+        val entries = buildList {
+            if (fromSearch) {
+                state.searchResults.forEach { add(it.toQueueEntry()) }
+            } else {
+                val homeItems = state.homeSections.flatMap { it.items }
+                if (homeItems.none { it.videoId == item.videoId }) {
+                    add(item.toQueueEntry())
+                }
+                homeItems.forEach { add(it.toQueueEntry()) }
+            }
+        }
+        seedPlaybackQueue(entries, activeVideoId = item.videoId)
+        resolveAndPlayOnline(
+            queryOrUrl = item.videoId,
+            targetVideoId = item.videoId,
+            preserveQueue = true,
+        )
     }
 
-    fun resolveAndPlayOnline(queryOrUrl: String, targetVideoId: String? = null) {
+    fun resolveAndPlayOnline(
+        queryOrUrl: String,
+        targetVideoId: String? = null,
+        preserveQueue: Boolean = false,
+    ) {
         val trimmed = queryOrUrl.trim()
         if (trimmed.isEmpty()) {
             _uiState.update {
@@ -607,7 +676,9 @@ class PlayerViewModel(
             return
         }
 
+        autoAdvanceJob?.cancel()
         searchOnlineJob?.cancel()
+        lastAutoEndedTrackId = null
         searchOnlineJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -631,6 +702,17 @@ class PlayerViewModel(
                 savedTrackById[trackId] = savedTrack
                 fallbackStreamsByTrackId[trackId] = result.audio
                 streamAttemptByTrackId[trackId] = 0
+                playedVideoIds.add(result.id)
+
+                if (!preserveQueue || playbackQueue.isEmpty()) {
+                    val entries = buildList {
+                        add(savedTrack.toQueueEntry())
+                        _uiState.value.homeSections.forEach { section ->
+                            section.items.forEach { add(it.toQueueEntry()) }
+                        }
+                    }
+                    seedPlaybackQueue(entries, activeVideoId = result.id)
+                }
 
                 val track = Track(
                     id = trackId,
@@ -691,6 +773,125 @@ class PlayerViewModel(
         }
     }
 
+    private fun seedPlaybackQueue(entries: List<QueueEntry>, activeVideoId: String) {
+        val deduped = PlaybackQueueLogic.deduplicateQueue(entries)
+        playbackQueue = deduped
+        val foundIdx = deduped.indexOfFirst { it.videoId == activeVideoId }
+        queueIndex = if (foundIdx >= 0) foundIdx else 0
+        visitedQueueIndices.clear()
+        if (queueIndex in deduped.indices) {
+            visitedQueueIndices.add(queueIndex)
+        }
+    }
+
+    private fun advanceToNextTrack() {
+        val nextIdx = PlaybackQueueLogic.pickNextIndex(
+            queueSize = playbackQueue.size,
+            currentIndex = queueIndex,
+            isShuffleEnabled = appShuffleEnabled,
+            repeatMode = toLogicRepeatMode(appRepeatMode),
+            visitedIndices = visitedQueueIndices,
+        )
+        if (nextIdx != null && nextIdx in playbackQueue.indices) {
+            queueIndex = nextIdx
+            visitedQueueIndices.add(nextIdx)
+            val nextEntry = playbackQueue[nextIdx]
+            resolveAndPlayOnline(
+                queryOrUrl = nextEntry.videoId,
+                targetVideoId = nextEntry.videoId,
+                preserveQueue = true,
+            )
+            return
+        }
+
+        // Queue exhausted: automatically fetch related radio tracks so music keeps playing
+        autoAdvanceJob?.cancel()
+        autoAdvanceJob = viewModelScope.launch {
+            val current = _uiState.value.currentTrack
+            val currentSaved = _uiState.value.currentSavedTrack
+            val rawTitle = current?.title ?: currentSaved?.title.orEmpty()
+            val rawArtist = current?.artist ?: currentSaved?.artist.orEmpty()
+            val (_, cleanArtist) = LyricsParser.cleanQueryMetadata(rawTitle, rawArtist)
+            val radioQuery = if (cleanArtist.isNotBlank() && cleanArtist != "-") {
+                "$cleanArtist lagu official audio"
+            } else {
+                "pop indie indonesia official music video"
+            }
+
+            val fetched = try {
+                youTubeMusicClient.searchTracks(
+                    query = radioQuery,
+                    limit = 12,
+                    shortSongsOnly = true,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            }
+
+            val existingIds = playbackQueue.map { it.videoId }.toHashSet()
+            var freshEntries = fetched
+                .filter { it.videoId !in playedVideoIds && it.videoId !in existingIds }
+                .map { it.toQueueEntry() }
+
+            if (freshEntries.isEmpty()) {
+                freshEntries = _uiState.value.homeSections
+                    .flatMap { it.items }
+                    .filter { it.videoId !in playedVideoIds && it.videoId !in existingIds }
+                    .map { it.toQueueEntry() }
+            }
+
+            val dedupedFresh = PlaybackQueueLogic.deduplicateQueue(freshEntries)
+            if (dedupedFresh.isNotEmpty()) {
+                val startIdx = playbackQueue.size
+                playbackQueue = playbackQueue + dedupedFresh
+                queueIndex = startIdx
+                visitedQueueIndices.add(startIdx)
+                val nextEntry = playbackQueue[startIdx]
+                resolveAndPlayOnline(
+                    queryOrUrl = nextEntry.videoId,
+                    targetVideoId = nextEntry.videoId,
+                    preserveQueue = true,
+                )
+            } else if (playbackQueue.isNotEmpty()) {
+                // Every known song was played: reset cycle cleanly from the start
+                visitedQueueIndices.clear()
+                playedVideoIds.clear()
+                queueIndex = 0
+                visitedQueueIndices.add(0)
+                val first = playbackQueue[0]
+                resolveAndPlayOnline(
+                    queryOrUrl = first.videoId,
+                    targetVideoId = first.videoId,
+                    preserveQueue = true,
+                )
+            }
+        }
+    }
+
+    private fun toLogicRepeatMode(media3RepeatMode: Int): Int = when (media3RepeatMode) {
+        Player.REPEAT_MODE_ONE -> PlaybackQueueLogic.REPEAT_ONE
+        Player.REPEAT_MODE_ALL -> PlaybackQueueLogic.REPEAT_ALL
+        else -> PlaybackQueueLogic.REPEAT_OFF
+    }
+
+    private fun YouTubeSearchItem.toQueueEntry(): QueueEntry = QueueEntry(
+        videoId = videoId,
+        title = title,
+        artist = artist,
+        durationSec = durationSec,
+        thumbnailUrl = thumbnailUrl,
+    )
+
+    private fun SavedTrack.toQueueEntry(): QueueEntry = QueueEntry(
+        videoId = videoId,
+        title = title,
+        artist = artist,
+        durationSec = durationSec,
+        thumbnailUrl = thumbnailUrl,
+    )
+
     fun playOnlineFromList(index: Int) {
         val tracks = _uiState.value.onlineTracks
         if (index !in tracks.indices) return
@@ -708,22 +909,29 @@ class PlayerViewModel(
         tracks: List<Track>,
         index: Int,
     ) {
-        val mediaItems = tracks.map { track ->
-            MediaItem.Builder()
-                .setMediaId(track.id.toString())
-                .setUri(track.uri)
-                .setMediaMetadata(
-                    MediaMetadata.Builder()
-                        .setTitle(track.title)
-                        .setArtist(track.artist)
-                        .setAlbumTitle(track.album)
-                        .setArtworkUri(track.artworkUri)
-                        .build(),
-                )
-                .build()
-        }
+        val activeTrack = tracks.getOrNull(index) ?: return
+        val (cleanTitle, cleanArtist) = LyricsParser.cleanQueryMetadata(activeTrack.title, activeTrack.artist)
+        val displayTitle = cleanTitle.ifBlank { activeTrack.title }
+        val displayArtist = cleanArtist.ifBlank { activeTrack.artist }
+        val mediaItem = MediaItem.Builder()
+            .setMediaId(activeTrack.id.toString())
+            .setUri(activeTrack.uri)
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(displayTitle)
+                    .setArtist(displayArtist)
+                    .setAlbumTitle(activeTrack.album)
+                    .setArtworkUri(activeTrack.artworkUri)
+                    .build(),
+            )
+            .build()
 
-        mediaController.setMediaItems(mediaItems, index, 0L)
+        mediaController.repeatMode = if (appRepeatMode == Player.REPEAT_MODE_ONE) {
+            Player.REPEAT_MODE_ONE
+        } else {
+            Player.REPEAT_MODE_OFF
+        }
+        mediaController.setMediaItems(listOf(mediaItem), 0, 0L)
         mediaController.prepare()
         mediaController.play()
         syncFromController()
@@ -750,6 +958,10 @@ class PlayerViewModel(
     }
 
     fun skipNext() {
+        if (playbackQueue.isNotEmpty() || _uiState.value.currentTrack != null) {
+            advanceToNextTrack()
+            return
+        }
         val mediaController = controller ?: return
         if (mediaController.hasNextMediaItem()) {
             mediaController.seekToNextMediaItem()
@@ -759,8 +971,28 @@ class PlayerViewModel(
     }
 
     fun skipPrevious() {
-        val mediaController = controller ?: return
-        mediaController.seekToPrevious()
+        val mediaController = controller
+        if (mediaController != null && mediaController.currentPosition > 3_000L) {
+            seekTo(0L)
+            return
+        }
+        val prevIdx = PlaybackQueueLogic.pickPreviousIndex(
+            queueSize = playbackQueue.size,
+            currentIndex = queueIndex,
+            repeatMode = toLogicRepeatMode(appRepeatMode),
+        )
+        if (prevIdx != null && prevIdx in playbackQueue.indices) {
+            queueIndex = prevIdx
+            visitedQueueIndices.add(prevIdx)
+            val prevEntry = playbackQueue[prevIdx]
+            resolveAndPlayOnline(
+                queryOrUrl = prevEntry.videoId,
+                targetVideoId = prevEntry.videoId,
+                preserveQueue = true,
+            )
+            return
+        }
+        seekTo(0L)
     }
 
     fun seekTo(positionMs: Long) {
@@ -772,18 +1004,23 @@ class PlayerViewModel(
     }
 
     fun toggleShuffle() {
-        val mediaController = controller ?: return
-        mediaController.shuffleModeEnabled = !mediaController.shuffleModeEnabled
+        appShuffleEnabled = !appShuffleEnabled
+        _uiState.update { it.copy(isShuffleEnabled = appShuffleEnabled) }
     }
 
     fun cycleRepeatMode() {
-        val mediaController = controller ?: return
-        val nextMode = when (mediaController.repeatMode) {
+        val nextMode = when (appRepeatMode) {
             Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
             Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
             else -> Player.REPEAT_MODE_OFF
         }
-        mediaController.repeatMode = nextMode
+        appRepeatMode = nextMode
+        controller?.repeatMode = if (nextMode == Player.REPEAT_MODE_ONE) {
+            Player.REPEAT_MODE_ONE
+        } else {
+            Player.REPEAT_MODE_OFF
+        }
+        _uiState.update { it.copy(repeatMode = nextMode) }
     }
 
     fun setNowPlayingVisible(visible: Boolean) {
@@ -874,8 +1111,8 @@ class PlayerViewModel(
                 isPlaying = mediaController.isPlaying,
                 positionMs = position,
                 durationMs = duration,
-                isShuffleEnabled = mediaController.shuffleModeEnabled,
-                repeatMode = mediaController.repeatMode,
+                isShuffleEnabled = appShuffleEnabled,
+                repeatMode = appRepeatMode,
             )
         }
         fetchLyricsIfNeeded(currentTrack, duration)
@@ -918,8 +1155,10 @@ class PlayerViewModel(
         searchSuggestJob?.cancel()
         searchCatalogJob?.cancel()
         searchOnlineJob?.cancel()
+        autoAdvanceJob?.cancel()
         lyricsJob?.cancel()
         positionPollingJob?.cancel()
+        MediaControlCallbackRegistry.clear()
         controller?.removeListener(playerListener)
         controllerFuture?.let(MediaController::releaseFuture)
         controller = null

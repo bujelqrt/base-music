@@ -4,7 +4,24 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Top capsule bar -->
     <path
-        android:fillColor="#F08A4B"
-        android:pathData="M42,35L74,54L42,73Z" />
+        android:fillColor="#000000"
+        android:pathData="M31.5,27 H55.58 A4.5,4.5 0 0,1 55.58,36 H31.5 A4.5,4.5 0 0,1 31.5,27 Z" />
+    <!-- Middle capsule bar -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M31.5,42.08 H55.58 A4.5,4.5 0 0,1 55.58,51.08 H31.5 A4.5,4.5 0 0,1 31.5,42.08 Z" />
+    <!-- Bottom short pill -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M31.5,57.15 H37.58 A4.5,4.5 0 0,1 37.58,66.15 H31.5 A4.5,4.5 0 0,1 31.5,57.15 Z" />
+    <!-- Note head circle -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M58.5,54 A13.5,13.5 0 1,0 58.5,81 A13.5,13.5 0 1,0 58.5,54 Z" />
+    <!-- Note vertical stem & rounded top-right flag -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M63,34.2 A7.2,7.2 0 0,1 70.2,27 H76.5 A4.5,4.5 0 0,1 76.5,36 H72 V67.5 H63 Z" />
 </vector>

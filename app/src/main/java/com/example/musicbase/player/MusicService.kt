@@ -5,6 +5,7 @@ import android.content.Intent
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
@@ -15,10 +16,43 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.example.musicbase.MainActivity
 import com.example.musicbase.R
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * Bridges notification / lockscreen / Bluetooth Next & Previous button events
+ * from MusicService's ForwardingPlayer straight to PlayerViewModel's smart queue.
+ */
+object MediaControlCallbackRegistry {
+    private val skipNextRef = AtomicReference<(() -> Unit)?>(null)
+    private val skipPreviousRef = AtomicReference<(() -> Unit)?>(null)
+
+    fun register(onSkipNext: () -> Unit, onSkipPrevious: () -> Unit) {
+        skipNextRef.set(onSkipNext)
+        skipPreviousRef.set(onSkipPrevious)
+    }
+
+    fun clear() {
+        skipNextRef.set(null)
+        skipPreviousRef.set(null)
+    }
+
+    fun triggerSkipNext(): Boolean {
+        val action = skipNextRef.get() ?: return false
+        action()
+        return true
+    }
+
+    fun triggerSkipPrevious(): Boolean {
+        val action = skipPreviousRef.get() ?: return false
+        action()
+        return true
+    }
+}
 
 class MusicService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
+    private var artworkBitmapLoader: SquareArtworkBitmapLoader? = null
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
@@ -34,11 +68,63 @@ class MusicService : MediaSessionService() {
             YouTubeRangeHttpDataSource.Factory(),
         )
 
-        val player = ExoPlayer.Builder(this)
+        val exoPlayer = ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .build()
+
+        // Keep Next & Previous always enabled on the media notification, lockscreen, and headset controls
+        val sessionPlayer = object : ForwardingPlayer(exoPlayer) {
+            override fun getAvailableCommands(): Player.Commands {
+                return super.getAvailableCommands()
+                    .buildUpon()
+                    .add(Player.COMMAND_SEEK_TO_NEXT)
+                    .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                    .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                    .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                    .build()
+            }
+
+            override fun isCommandAvailable(command: Int): Boolean {
+                return when (command) {
+                    Player.COMMAND_SEEK_TO_NEXT,
+                    Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                    Player.COMMAND_SEEK_TO_PREVIOUS,
+                    Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                    -> true
+                    else -> super.isCommandAvailable(command)
+                }
+            }
+
+            override fun hasNextMediaItem(): Boolean = true
+
+            override fun hasPreviousMediaItem(): Boolean = true
+
+            override fun seekToNext() {
+                if (!MediaControlCallbackRegistry.triggerSkipNext()) {
+                    super.seekToNext()
+                }
+            }
+
+            override fun seekToNextMediaItem() {
+                if (!MediaControlCallbackRegistry.triggerSkipNext()) {
+                    super.seekToNextMediaItem()
+                }
+            }
+
+            override fun seekToPrevious() {
+                if (!MediaControlCallbackRegistry.triggerSkipPrevious()) {
+                    super.seekToPrevious()
+                }
+            }
+
+            override fun seekToPreviousMediaItem() {
+                if (!MediaControlCallbackRegistry.triggerSkipPrevious()) {
+                    super.seekToPreviousMediaItem()
+                }
+            }
+        }
 
         val sessionActivityIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -50,8 +136,12 @@ class MusicService : MediaSessionService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        mediaSession = MediaSession.Builder(this, player)
+        val loader = SquareArtworkBitmapLoader()
+        artworkBitmapLoader = loader
+
+        mediaSession = MediaSession.Builder(this, sessionPlayer)
             .setSessionActivity(sessionActivity)
+            .setBitmapLoader(loader)
             .build()
 
         val notificationProvider = DefaultMediaNotificationProvider.Builder(this)
@@ -81,6 +171,8 @@ class MusicService : MediaSessionService() {
             release()
         }
         mediaSession = null
+        artworkBitmapLoader?.shutdown()
+        artworkBitmapLoader = null
         super.onDestroy()
     }
 }
