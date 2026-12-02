@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="screen_library">Pustaka</string>
+    <string name="screen_now_playing">Sedang Diputar</string>
+    <string name="screen_settings">Pengaturan</string>
+
+    <string name="loading_library">Memuat daftar musik…</string>
+    <string name="empty_library_title">Belum ada lagu lokal</string>
+    <string name="empty_library_body">Tambahkan file audio ke penyimpanan perangkat lalu ketuk Muat ulang.</string>
+    <string name="action_reload">Muat ulang</string>
+    <string name="action_retry">Coba lagi</string>
+    <string name="error_load_library">Gagal membaca pustaka musik lokal.</string>
+
+    <string name="permission_title">Izin akses audio diperlukan</string>
+    <string name="permission_body">MusicBase membutuhkan izin membaca audio lokal untuk menampilkan dan memutar lagu di perangkat ini. Izin notifikasi pada Android 13 ke atas digunakan untuk kontrol pemutaran di notifikasi dan layar kunci.</string>
+    <string name="permission_grant">Berikan izin</string>
+    <string name="permission_open_settings">Buka pengaturan aplikasi</string>
+
+    <string name="unknown_title">Tanpa judul</string>
+    <string name="unknown_artist">Artis tidak diketahui</string>
+    <string name="no_track_selected">Belum ada lagu yang diputar.</string>
+    <string name="settings_placeholder">Pengaturan tambahan belum tersedia pada tahap dasar ini.</string>
+
+    <string name="cd_open_settings">Buka pengaturan</string>
+    <string name="cd_navigate_back">Kembali</string>
+    <string name="cd_artwork_placeholder">Placeholder sampul lagu</string>
+    <string name="cd_play">Putar</string>
+    <string name="cd_pause">Jeda</string>
+    <string name="cd_previous">Lagu sebelumnya</string>
+    <string name="cd_next">Lagu berikutnya</string>
+    <string name="cd_shuffle_on">Acak aktif</string>
+    <string name="cd_shuffle_off">Acak nonaktif</string>
+    <string name="cd_repeat_off">Ulang nonaktif</string>
+    <string name="cd_repeat_all">Ulang semua lagu</string>
+    <string name="cd_repeat_one">Ulang satu lagu</string>
+    <string name="cd_mini_player">Buka layar Sedang Diputar</string>
+</resources>

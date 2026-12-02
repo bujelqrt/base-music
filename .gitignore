@@ -1,0 +1,21 @@
+# Gradle
+.gradle/
+build/
+app/build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# Android Studio / IntelliJ
+.idea/
+*.iml
+local.properties
+*.hprof
+.cxx/
+captures/
+
+# Keystores & secrets
+*.jks
+*.keystore
+
+# OS
+.DS_Store
+Thumbs.db
