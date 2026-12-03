@@ -18,6 +18,10 @@ data class AudioPreferences(
     val quality: AudioQuality = AudioQuality.HIGH,
     val crossfadeSeconds: Int = 0,
     val normalizeVolume: Boolean = false,
+    val autoplayEnabled: Boolean = true,
+    val gaplessEnabled: Boolean = true,
+    val monoAudioEnabled: Boolean = false,
+    val streamFallbackEnabled: Boolean = true,
 )
 
 /**

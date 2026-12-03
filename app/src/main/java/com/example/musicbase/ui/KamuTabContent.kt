@@ -1222,7 +1222,7 @@ private fun KamuStatsView(
 }
 
 @Composable
-private fun EqualizerDialog(
+internal fun EqualizerDialog(
     state: EqualizerUiState,
     onToggleEnabled: (Boolean) -> Unit,
     onBandLevelChange: (Int, Int) -> Unit,

@@ -116,16 +116,26 @@ fun MusicApp(
                 onToggleShuffle = viewModel::toggleShuffle,
                 onCycleRepeat = viewModel::cycleRepeatMode,
                 onSetSleepTimerMinutes = viewModel::setSleepTimerMinutes,
+                onRetryPlayback = viewModel::retryCurrentPlayback,
             )
         }
         composable(Routes.SETTINGS) {
             SettingsScreen(
                 preferences = uiState.audioPreferences,
+                equalizerState = uiState.equalizerState,
                 downloadedCount = uiState.downloadedTracks.size,
                 downloadedTotalBytes = uiState.downloadedTracks.sumOf { it.sizeBytes },
                 onSelectQuality = viewModel::setAudioQuality,
                 onCrossfadeChange = viewModel::setCrossfadeSeconds,
                 onToggleNormalize = viewModel::setNormalizeVolume,
+                onToggleAutoplay = viewModel::setAutoplayEnabled,
+                onToggleGapless = viewModel::setGaplessEnabled,
+                onToggleMono = viewModel::setMonoAudioEnabled,
+                onToggleStreamFallback = viewModel::setStreamFallbackEnabled,
+                onRefreshEqualizer = viewModel::refreshEqualizer,
+                onSetEqualizerEnabled = viewModel::setEqualizerEnabled,
+                onSetEqualizerBandLevel = viewModel::setEqualizerBandLevel,
+                onApplyEqualizerPreset = viewModel::applyEqualizerPreset,
                 onClearDownloads = viewModel::clearAllDownloads,
                 onNavigateBack = { navController.popBackStack() },
             )

@@ -44,6 +44,7 @@ import com.example.musicbase.data.youtube.YouTubeMusicClient
 import com.example.musicbase.data.youtube.YouTubeMusicParser
 import com.example.musicbase.data.youtube.YouTubeSearchItem
 import com.example.musicbase.data.youtube.YouTubeStreamHeaderRegistry
+import com.example.musicbase.data.youtube.YouTubeTrackResult
 import com.google.common.util.concurrent.ListenableFuture
 import java.util.Calendar
 import java.util.Locale
@@ -162,10 +163,30 @@ class PlayerViewModel(
     private val streamAttemptByTrackId = HashMap<Long, Int>()
     private val streamRefreshAttemptsByTrackId = HashMap<Long, Int>()
     private var streamRefreshJob: Job? = null
+    private var preloadJob: Job? = null
+    private var preloadedTrack: PreloadedTrack? = null
+    private var preloadFailedVideoId: String? = null
+    private var consecutivePlaybackFailures = 0
+    private var playbackHealthJob: Job? = null
     private val lyricsOffsetByTrackId = HashMap<Long, Long>()
+
+    private data class PreloadedTrack(
+        val videoId: String,
+        val result: YouTubeTrackResult,
+    )
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            playbackHealthJob?.cancel()
+            if (isPlaying) {
+                playbackHealthJob = viewModelScope.launch {
+                    delay(PLAYBACK_HEALTHY_AFTER_MS)
+                    consecutivePlaybackFailures = 0
+                    _uiState.value.currentTrack?.id?.let { trackId ->
+                        streamRefreshAttemptsByTrackId[trackId] = 0
+                    }
+                }
+            }
             syncFromController()
             updatePositionPolling()
         }
@@ -209,7 +230,8 @@ class PlayerViewModel(
         override fun onPlayerError(error: PlaybackException) {
             val state = _uiState.value
             val activeTrack = state.currentTrack
-            if (activeTrack != null) {
+            val fallbackEnabled = state.audioPreferences.streamFallbackEnabled
+            if (activeTrack != null && fallbackEnabled) {
                 val savedVideoId = savedTrackById[activeTrack.id]?.videoId
                 val attempts = streamRefreshAttemptsByTrackId[activeTrack.id] ?: 0
                 // URL googlevideo bisa kedaluwarsa/ditolak di tengah lagu. Resolve ulang
@@ -226,6 +248,10 @@ class PlayerViewModel(
                 }
 
                 if (playNextCachedStream(activeTrack.id, state.positionMs)) return
+            }
+
+            if (activeTrack != null && fallbackEnabled && tryAutoSkipAfterFailure()) {
+                return
             }
 
             val streamMeta = activeTrack?.uri?.toString()?.let { url ->
@@ -269,6 +295,7 @@ class PlayerViewModel(
         loadListeningStats()
         loadDownloads()
         equalizerManager.setNormalizeVolume(_uiState.value.audioPreferences.normalizeVolume)
+        MonoAudioRegistry.setEnabled(_uiState.value.audioPreferences.monoAudioEnabled)
     }
 
     private fun loadDownloads() {
@@ -299,6 +326,52 @@ class PlayerViewModel(
         audioSettingsStore.save(next)
         _uiState.update { it.copy(audioPreferences = next) }
         equalizerManager.setNormalizeVolume(enabled)
+    }
+
+    fun setAutoplayEnabled(enabled: Boolean) {
+        val next = _uiState.value.audioPreferences.copy(autoplayEnabled = enabled)
+        audioSettingsStore.save(next)
+        _uiState.update { it.copy(audioPreferences = next) }
+    }
+
+    fun setGaplessEnabled(enabled: Boolean) {
+        val next = _uiState.value.audioPreferences.copy(gaplessEnabled = enabled)
+        audioSettingsStore.save(next)
+        _uiState.update { it.copy(audioPreferences = next) }
+        if (!enabled) {
+            clearPreloadedTrack()
+        }
+    }
+
+    fun setMonoAudioEnabled(enabled: Boolean) {
+        val next = _uiState.value.audioPreferences.copy(monoAudioEnabled = enabled)
+        audioSettingsStore.save(next)
+        _uiState.update { it.copy(audioPreferences = next) }
+        MonoAudioRegistry.setEnabled(enabled)
+    }
+
+    fun setStreamFallbackEnabled(enabled: Boolean) {
+        val next = _uiState.value.audioPreferences.copy(streamFallbackEnabled = enabled)
+        audioSettingsStore.save(next)
+        _uiState.update { it.copy(audioPreferences = next) }
+    }
+
+    fun retryCurrentPlayback() {
+        val saved = _uiState.value.currentSavedTrack ?: return
+        val trackId = YouTubeMusicParser.toStableNegativeTrackId(saved.videoId)
+        val positionMs = _uiState.value.positionMs.coerceAtLeast(0L)
+        streamRefreshAttemptsByTrackId[trackId] = 0
+        streamAttemptByTrackId[trackId] = 0
+        consecutivePlaybackFailures = 0
+        clearPreloadedTrack()
+        _uiState.update { it.copy(onlineErrorMessage = null) }
+        resolveAndPlayOnline(
+            queryOrUrl = saved.videoId,
+            targetVideoId = saved.videoId,
+            preserveQueue = true,
+            startPositionMs = positionMs,
+            forceOnline = true,
+        )
     }
 
     fun downloadCurrentTrack() {
@@ -439,6 +512,7 @@ class PlayerViewModel(
         playbackQueue = result.queue
         queueIndex = result.currentIndex
         manualQueueCount = result.manualQueueCount
+        clearPreloadedTrack()
         val (cleanTitle, _) = LyricsParser.cleanQueryMetadata(entry.title, entry.artist)
         val displayTitle = cleanTitle.ifBlank { entry.title.trim() }
         val toastEvent = QueueToastEvent(
@@ -464,6 +538,7 @@ class PlayerViewModel(
         playbackQueue = result.queue
         queueIndex = result.currentIndex
         manualQueueCount = result.manualQueueCount
+        clearPreloadedTrack()
         publishQueueState()
     }
 
@@ -488,6 +563,7 @@ class PlayerViewModel(
         if (index < queueIndex) {
             queueIndex -= 1
         }
+        clearPreloadedTrack()
         publishQueueState()
     }
 
@@ -503,6 +579,7 @@ class PlayerViewModel(
             fromIndex > queueIndex && toIndex <= queueIndex -> queueIndex + 1
             else -> queueIndex
         }
+        clearPreloadedTrack()
         publishQueueState()
     }
 
@@ -1140,6 +1217,9 @@ class PlayerViewModel(
         queryOrUrl: String,
         targetVideoId: String? = null,
         preserveQueue: Boolean = false,
+        startPositionMs: Long = 0L,
+        preResolved: YouTubeTrackResult? = null,
+        forceOnline: Boolean = false,
     ) {
         val trimmed = queryOrUrl.trim()
         if (trimmed.isEmpty()) {
@@ -1149,13 +1229,16 @@ class PlayerViewModel(
             return
         }
 
+        if (preResolved == null) {
+            clearPreloadedTrack()
+        }
         autoAdvanceJob?.cancel()
         searchOnlineJob?.cancel()
         lastAutoEndedTrackId = null
         searchOnlineJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
-                    isSearchingOnline = true,
+                    isSearchingOnline = preResolved == null,
                     resolvingVideoId = targetVideoId ?: YouTubeMusicParser.extractVideoId(trimmed),
                     onlineErrorMessage = null,
                 )
@@ -1168,7 +1251,7 @@ class PlayerViewModel(
                     _uiState.value.downloadedTracks.firstOrNull { it.videoId == vid }
                 }
 
-                if (directVideoId != null && localAudioFile != null && downloadedMeta != null) {
+                if (!forceOnline && directVideoId != null && localAudioFile != null && downloadedMeta != null) {
                     val trackId = YouTubeMusicParser.toStableNegativeTrackId(directVideoId)
                     val savedTrack = SavedTrack(
                         videoId = directVideoId,
@@ -1234,11 +1317,11 @@ class PlayerViewModel(
                     )
                     _uiState.update { it.copy(listeningStats = nextStats) }
                     viewModelScope.launch { listeningStatsStore.save(nextStats) }
-                    playOnlineFromList(0)
+                    playOnlineFromList(0, startPositionMs)
                     return@launch
                 }
 
-                val result = youTubeMusicClient.resolve(trimmed)
+                val result = preResolved ?: youTubeMusicClient.resolve(trimmed)
                 val orderedStreams = AudioQualitySelector.orderStreamsForQuality(
                     streams = result.audio,
                     quality = _uiState.value.audioPreferences.quality,
@@ -1329,7 +1412,7 @@ class PlayerViewModel(
                     listeningStatsStore.save(nextStats)
                 }
 
-                playOnlineFromList(0)
+                playOnlineFromList(0, startPositionMs)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1346,6 +1429,7 @@ class PlayerViewModel(
     }
 
     private fun seedPlaybackQueue(entries: List<QueueEntry>, activeVideoId: String) {
+        clearPreloadedTrack()
         val deduped = PlaybackQueueLogic.deduplicateQueue(entries)
         playbackQueue = deduped
         val foundIdx = deduped.indexOfFirst { it.videoId == activeVideoId }
@@ -1358,7 +1442,7 @@ class PlayerViewModel(
         publishQueueState()
     }
 
-    private fun advanceToNextTrack() {
+    private fun advanceToNextTrack(): Boolean {
         val hasManualUpNext = manualQueueCount > 0 && (queueIndex + 1) in playbackQueue.indices
         val nextIdx = if (hasManualUpNext) {
             manualQueueCount = (manualQueueCount - 1).coerceAtLeast(0)
@@ -1377,12 +1461,22 @@ class PlayerViewModel(
             visitedQueueIndices.add(nextIdx)
             publishQueueState()
             val nextEntry = playbackQueue[nextIdx]
+            val cachedResult = preloadedTrack
+                ?.takeIf { it.videoId == nextEntry.videoId }
+                ?.result
+            clearPreloadedTrack()
             resolveAndPlayOnline(
                 queryOrUrl = nextEntry.videoId,
                 targetVideoId = nextEntry.videoId,
                 preserveQueue = true,
+                preResolved = cachedResult,
             )
-            return
+            return true
+        }
+
+        clearPreloadedTrack()
+        if (!_uiState.value.audioPreferences.autoplayEnabled) {
+            return false
         }
 
         // Queue exhausted: automatically fetch related radio tracks so music keeps playing
@@ -1460,6 +1554,65 @@ class PlayerViewModel(
                 )
             }
         }
+        return true
+    }
+
+    private fun peekNextQueueIndex(): Int? {
+        if (manualQueueCount > 0 && queueIndex + 1 in playbackQueue.indices) {
+            return queueIndex + 1
+        }
+        if (appShuffleEnabled || appRepeatMode == Player.REPEAT_MODE_ONE) return null
+        val next = queueIndex + 1
+        return when {
+            next in playbackQueue.indices -> next
+            appRepeatMode == Player.REPEAT_MODE_ALL && playbackQueue.isNotEmpty() -> 0
+            else -> null
+        }
+    }
+
+    private fun tryAutoSkipAfterFailure(): Boolean {
+        if (consecutivePlaybackFailures >= 1) return false
+        if (!advanceToNextTrack()) return false
+        consecutivePlaybackFailures += 1
+        return true
+    }
+
+    private fun maybePreloadNextTrack(positionMs: Long, durationMs: Long) {
+        if (!_uiState.value.audioPreferences.gaplessEnabled || durationMs <= 0L) return
+        val remainingMs = durationMs - positionMs
+        if (remainingMs !in 0..PRELOAD_WINDOW_MS) return
+        if (preloadedTrack != null || preloadJob?.isActive == true) return
+
+        val nextIdx = peekNextQueueIndex() ?: return
+        if (nextIdx == queueIndex) return
+        val nextEntry = playbackQueue.getOrNull(nextIdx) ?: return
+        if (preloadFailedVideoId == nextEntry.videoId) return
+
+        val expectedQueueIndex = queueIndex
+        val expectedVideoId = nextEntry.videoId
+        preloadJob = viewModelScope.launch {
+            try {
+                val result = youTubeMusicClient.resolve(expectedVideoId)
+                if (!isActive) return@launch
+                if (queueIndex == expectedQueueIndex &&
+                    playbackQueue.getOrNull(nextIdx)?.videoId == expectedVideoId
+                ) {
+                    preloadedTrack = PreloadedTrack(expectedVideoId, result)
+                    preloadFailedVideoId = null
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                preloadFailedVideoId = expectedVideoId
+            }
+        }
+    }
+
+    private fun clearPreloadedTrack() {
+        preloadJob?.cancel()
+        preloadJob = null
+        preloadedTrack = null
+        preloadFailedVideoId = null
     }
 
     private fun toLogicRepeatMode(media3RepeatMode: Int): Int = when (media3RepeatMode) {
@@ -1540,8 +1693,10 @@ class PlayerViewModel(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            val switched = playNextCachedStream(trackId, positionMs)
+            val switched = _uiState.value.audioPreferences.streamFallbackEnabled &&
+                playNextCachedStream(trackId, positionMs)
             if (!switched) {
+                if (tryAutoSkipAfterFailure()) return
                 _uiState.update {
                     it.copy(
                         isPlaying = false,
@@ -1609,14 +1764,16 @@ class PlayerViewModel(
             mediaController.pause()
             return
         }
-        val saved = _uiState.value.currentSavedTrack
-        if (mediaController.playerError != null && saved != null) {
-            resolveAndPlayOnline(queryOrUrl = saved.videoId, targetVideoId = saved.videoId)
+        if (mediaController.playerError != null && _uiState.value.currentSavedTrack != null) {
+            retryCurrentPlayback()
             return
         }
         if (mediaController.mediaItemCount > 0) {
             if (mediaController.playbackState == Player.STATE_IDLE) {
                 mediaController.prepare()
+            }
+            if (mediaController.playbackState == Player.STATE_ENDED) {
+                mediaController.seekTo(0L)
             }
             mediaController.play()
         }
@@ -1766,6 +1923,7 @@ class PlayerViewModel(
             mediaController.volume = 1f
         }
         _uiState.update { it.copy(positionMs = position, durationMs = duration) }
+        maybePreloadNextTrack(position, duration)
     }
 
     private fun syncFromController() {
@@ -1832,6 +1990,8 @@ class PlayerViewModel(
         searchCatalogJob?.cancel()
         searchOnlineJob?.cancel()
         autoAdvanceJob?.cancel()
+        preloadJob?.cancel()
+        playbackHealthJob?.cancel()
         downloadJob?.cancel()
         sleepTimerJob?.cancel()
         lyricsJob?.cancel()
@@ -1847,6 +2007,8 @@ class PlayerViewModel(
 
     companion object {
         private const val MAX_STREAM_REFRESH_ATTEMPTS = 1
+        private const val PRELOAD_WINDOW_MS = 20_000L
+        private const val PLAYBACK_HEALTHY_AFTER_MS = 5_000L
         private const val DOWNLOAD_ATTEMPTS = 2
         private const val DOWNLOAD_RETRY_DELAY_MS = 600L
         private const val MIN_SPOTIFY_QUERY_LENGTH = 2

@@ -130,6 +130,7 @@ fun NowPlayingScreen(
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onSetSleepTimerMinutes: (Int) -> Unit,
+    onRetryPlayback: () -> Unit,
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
     var showAddToPlaylist by rememberSaveable { mutableStateOf(false) }
@@ -416,13 +417,14 @@ fun NowPlayingScreen(
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                         ) {
                             if (!uiState.onlineErrorMessage.isNullOrBlank()) {
-                                Box(
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(bottom = 8.dp)
                                         .clip(RoundedCornerShape(14.dp))
                                         .background(Color(0xCC3B1316))
-                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
                                         text = uiState.onlineErrorMessage,
@@ -431,7 +433,16 @@ fun NowPlayingScreen(
                                         color = Color(0xFFFFD6D9),
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
                                     )
+                                    TextButton(onClick = onRetryPlayback) {
+                                        Text(
+                                            text = stringResource(R.string.action_retry),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFFFFD6D9),
+                                        )
+                                    }
                                 }
                             }
 

@@ -209,7 +209,16 @@
     <string name="koleksi_downloads_empty">Belum ada lagu yang diunduh. Ketuk ikon unduh di layar Sedang Diputar agar bisa diputar tanpa kuota.</string>
     <string name="koleksi_downloads_delete_all">Hapus semua</string>
 
-    <string name="settings_audio_section">Pemutaran &amp; Kualitas Audio</string>
+    <string name="settings_playback_section">Pemutaran</string>
+    <string name="settings_gapless_title">Pemutaran tanpa jeda</string>
+    <string name="settings_gapless_desc">Siapkan lagu berikutnya lebih awal agar jeda antar lagu lebih pendek.</string>
+    <string name="settings_autoplay_title">Autoplay</string>
+    <string name="settings_autoplay_desc">Putar lagu terkait saat antrean habis.</string>
+    <string name="settings_mono_title">Audio mono</string>
+    <string name="settings_mono_desc">Speaker kiri dan kanan memutar suara yang sama.</string>
+    <string name="settings_fallback_title">Cadangan stream</string>
+    <string name="settings_fallback_desc">Coba stream cadangan atau muat ulang tautan saat audio gagal.</string>
+    <string name="settings_audio_section">Kualitas audio</string>
     <string name="settings_quality_title">Kualitas streaming &amp; unduhan</string>
     <string name="settings_quality_high">Tinggi</string>
     <string name="settings_quality_high_desc">Bitrate terbaik yang tersedia</string>
@@ -222,6 +231,7 @@
     <string name="settings_crossfade_desc">Transisi fade halus di awal dan akhir lagu.</string>
     <string name="settings_normalize_title">Normalisasi volume</string>
     <string name="settings_normalize_desc">Ratakan tingkat kenyaringan agar volume antar lagu lebih seimbang.</string>
+    <string name="settings_equalizer_desc">Sesuaikan frekuensi audio sesuai selera.</string>
     <string name="settings_storage_section">Penyimpanan Offline</string>
     <string name="settings_storage_downloads">Lagu tersimpan offline</string>
     <string name="settings_storage_clear">Bersihkan unduhan</string>

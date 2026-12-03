@@ -34,6 +34,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,20 +52,43 @@ import com.example.musicbase.R
 import com.example.musicbase.data.settings.AudioPreferences
 import com.example.musicbase.data.settings.AudioQuality
 import com.example.musicbase.data.youtube.YouTubeMusicParser
+import com.example.musicbase.player.EqualizerUiState
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     preferences: AudioPreferences,
+    equalizerState: EqualizerUiState,
     downloadedCount: Int,
     downloadedTotalBytes: Long,
     onSelectQuality: (AudioQuality) -> Unit,
     onCrossfadeChange: (Int) -> Unit,
     onToggleNormalize: (Boolean) -> Unit,
+    onToggleAutoplay: (Boolean) -> Unit,
+    onToggleGapless: (Boolean) -> Unit,
+    onToggleMono: (Boolean) -> Unit,
+    onToggleStreamFallback: (Boolean) -> Unit,
+    onRefreshEqualizer: () -> Unit,
+    onSetEqualizerEnabled: (Boolean) -> Unit,
+    onSetEqualizerBandLevel: (Int, Int) -> Unit,
+    onApplyEqualizerPreset: (Int) -> Unit,
     onClearDownloads: () -> Unit,
     onNavigateBack: () -> Unit,
 ) {
+    var showEqualizerDialog by rememberSaveable { mutableStateOf(false) }
+
+    if (showEqualizerDialog) {
+        LaunchedEffect(Unit) { onRefreshEqualizer() }
+        EqualizerDialog(
+            state = equalizerState,
+            onToggleEnabled = onSetEqualizerEnabled,
+            onBandLevelChange = onSetEqualizerBandLevel,
+            onSelectPreset = onApplyEqualizerPreset,
+            onDismiss = { showEqualizerDialog = false },
+        )
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -98,6 +126,48 @@ fun SettingsScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            item(key = "sec_playback_hdr") {
+                Text(
+                    text = stringResource(R.string.settings_playback_section),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White.copy(alpha = 0.72f),
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+            }
+
+            item(key = "sec_playback") {
+                SettingsGlassCard {
+                    SettingsSwitchRow(
+                        title = stringResource(R.string.settings_gapless_title),
+                        description = stringResource(R.string.settings_gapless_desc),
+                        checked = preferences.gaplessEnabled,
+                        onCheckedChange = onToggleGapless,
+                    )
+                    SettingsDivider()
+                    SettingsSwitchRow(
+                        title = stringResource(R.string.settings_autoplay_title),
+                        description = stringResource(R.string.settings_autoplay_desc),
+                        checked = preferences.autoplayEnabled,
+                        onCheckedChange = onToggleAutoplay,
+                    )
+                    SettingsDivider()
+                    SettingsSwitchRow(
+                        title = stringResource(R.string.settings_mono_title),
+                        description = stringResource(R.string.settings_mono_desc),
+                        checked = preferences.monoAudioEnabled,
+                        onCheckedChange = onToggleMono,
+                    )
+                    SettingsDivider()
+                    SettingsSwitchRow(
+                        title = stringResource(R.string.settings_fallback_title),
+                        description = stringResource(R.string.settings_fallback_desc),
+                        checked = preferences.streamFallbackEnabled,
+                        onCheckedChange = onToggleStreamFallback,
+                    )
+                }
+            }
+
             item(key = "sec_audio_hdr") {
                 Text(
                     text = stringResource(R.string.settings_audio_section),
@@ -238,6 +308,54 @@ fun SettingsScreen(
                             ),
                         )
                     }
+
+                    SettingsDivider()
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showEqualizerDialog = true }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_equalizer),
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.86f),
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.you_menu_equalizer),
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = stringResource(R.string.settings_equalizer_desc),
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
+                                color = Color.White.copy(alpha = 0.58f),
+                            )
+                        }
+                        if (equalizerState.isEnabled) {
+                            Text(
+                                text = stringResource(R.string.you_eq_active),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                        }
+                        Icon(
+                            painter = painterResource(R.drawable.ic_chevron_right),
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.40f),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
 
@@ -288,6 +406,55 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SettingsDivider() {
+    HorizontalDivider(
+        color = Color.White.copy(alpha = 0.08f),
+        modifier = Modifier.padding(horizontal = 16.dp),
+    )
+}
+
+@Composable
+private fun SettingsSwitchRow(
+    title: String,
+    description: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = description,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                color = Color.White.copy(alpha = 0.58f),
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = MaterialTheme.colorScheme.primary,
+            ),
+        )
     }
 }
 
