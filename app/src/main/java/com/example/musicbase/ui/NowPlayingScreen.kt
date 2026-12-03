@@ -2,6 +2,7 @@ package com.example.musicbase.ui
 
 import android.net.Uri
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
@@ -10,6 +11,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -22,6 +24,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,14 +53,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -106,8 +107,6 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -153,9 +152,13 @@ fun NowPlayingScreen(
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
     var showAddToPlaylist by rememberSaveable { mutableStateOf(false) }
-    var showFullLyrics by rememberSaveable { mutableStateOf(false) }
+    var isLyricsExpanded by rememberSaveable { mutableStateOf(false) }
     var showQueueSheet by rememberSaveable { mutableStateOf(false) }
     var showSleepTimerDialog by rememberSaveable { mutableStateOf(false) }
+
+    BackHandler(enabled = isLyricsExpanded) {
+        isLyricsExpanded = false
+    }
 
     if (showSleepTimerDialog) {
         SleepTimerDialog(
@@ -304,26 +307,6 @@ fun NowPlayingScreen(
         }
     }
 
-    if (showFullLyrics && lyrics != null && lyrics.lines.isNotEmpty()) {
-        FullScreenLyricsDialog(
-            track = track,
-            displayTitle = displayTitle,
-            lyrics = lyrics,
-            activeLineIndex = activeLyricIndex,
-            dominantColor = dominantColor,
-            deepColor = deepAtmosphereColor,
-            isPlaying = uiState.isPlaying,
-            positionMs = displayedPositionMs,
-            durationMs = durationMs,
-            lyricsOffsetMs = uiState.lyricsOffsetMs,
-            onAdjustLyricsOffset = onAdjustLyricsOffset,
-            onResetLyricsOffset = onResetLyricsOffset,
-            onSeekTo = onSeekTo,
-            onTogglePlayPause = onTogglePlayPause,
-            onDismiss = { showFullLyrics = false },
-        )
-    }
-
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -344,371 +327,433 @@ fun NowPlayingScreen(
         val dialBottomEdgeY = dialCrestY + edgeDropPx
         val coverSize = (dialCrestDp - 88.dp).coerceIn(136.dp, minOf(maxWidth * 0.56f, 218.dp))
 
-        // 1. Soft atmospheric blurred artwork backdrop (keeps full color mood behind centered cover)
+        // Shared soft atmospheric color gradient backdrop across both modes
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.58f)
-                .align(Alignment.TopCenter),
-        ) {
-            val backdropMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                Modifier
-                    .fillMaxSize()
-                    .blur(28.dp)
-                    .alpha(0.62f)
-            } else {
-                Modifier
-                    .fillMaxSize()
-                    .alpha(0.36f)
-            }
-            if (track.artworkUri != null) {
-                ArtworkImage(
-                    uri = track.artworkUri,
-                    contentDescription = null,
-                    cornerRadius = 0.dp,
-                    placeholderIconSize = 64.dp,
-                    contentScale = ContentScale.Crop,
-                    modifier = backdropMod,
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0.0f to Color.Black.copy(alpha = 0.42f),
-                                0.55f to dominantColor.copy(alpha = 0.24f),
-                                1.0f to domeTopColor.copy(alpha = 0.88f),
-                            ),
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.0f to domeTopColor.copy(alpha = 0.86f),
+                            0.42f to lerp(domeTopColor, deepAtmosphereColor, 0.50f),
+                            1.0f to deepAtmosphereColor,
                         ),
                     ),
-            )
-        }
-
-        // 1b. Framed centered 1:1 cover card + top header safely above the dome crest
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(dialCrestDp)
-                .align(Alignment.TopCenter)
-                .statusBarsPadding(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.28f))
-                        .border(0.7.dp, Color.White.copy(alpha = 0.14f), CircleShape)
-                        .clickable(onClick = onNavigateBack),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_arrow_back),
-                        contentDescription = stringResource(R.string.cd_navigate_back),
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-                Text(
-                    text = stringResource(R.string.screen_now_playing),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = Color.White.copy(alpha = 0.68f),
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(modifier = Modifier.size(40.dp))
-            }
-
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(bottom = 12.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(coverSize)
-                        .shadow(
-                            elevation = 20.dp,
-                            shape = RoundedCornerShape(20.dp),
-                            ambientColor = Color.Black,
-                            spotColor = Color.Black,
-                        )
-                        .clip(RoundedCornerShape(20.dp))
-                        .border(0.9.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(20.dp)),
-                ) {
-                    ArtworkImage(
-                        uri = track.artworkUri,
-                        contentDescription = stringResource(R.string.cd_artwork_placeholder),
-                        cornerRadius = 20.dp,
-                        placeholderIconSize = 64.dp,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-            }
-        }
-
-        // 2. Curved Atmospheric Dome + 76-Tick Precision Radial Dial (zero straight seam!)
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val center = Offset(circleCenterX, circleCenterY)
-            val featherRadius = arcRadius + 74.dp.toPx()
-
-            // Soft feathered curved halo melting hero artwork smoothly into dome
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colorStops = arrayOf(
-                        ((arcRadius - 8.dp.toPx()) / featherRadius).coerceIn(0f, 0.98f) to domeTopColor.copy(alpha = 0.92f),
-                        ((arcRadius + 16.dp.toPx()) / featherRadius).coerceIn(0f, 0.99f) to domeTopColor.copy(alpha = 0.52f),
-                        1.0f to Color.Transparent,
-                    ),
-                    center = center,
-                    radius = featherRadius,
                 ),
-                radius = featherRadius,
-                center = center,
-            )
-
-            // Main curved dome surface rising smoothly under the dial ticks
-            val domeBrush = Brush.verticalGradient(
-                colorStops = arrayOf(
-                    0.0f to domeTopColor.copy(alpha = 0.92f),
-                    0.45f to lerp(domeTopColor, deepAtmosphereColor, 0.45f),
-                    1.0f to deepAtmosphereColor,
-                ),
-                startY = dialCrestY,
-                endY = size.height,
-            )
-            drawCircle(
-                brush = domeBrush,
-                radius = arcRadius,
-                center = center,
-            )
-            // Fill below the circle center to bottom of screen
-            if (circleCenterY < size.height) {
-                drawRect(
-                    color = deepAtmosphereColor,
-                    topLeft = Offset(0f, circleCenterY - 2f),
-                    size = Size(size.width, size.height - circleCenterY + 4f),
-                )
-            }
-
-            // Whisper-thin luminous glass rim along the curved dome edge
-            val rimRadius = arcRadius - 1.dp.toPx()
-            drawCircle(
-                color = Color.White.copy(alpha = 0.14f),
-                radius = rimRadius,
-                center = center,
-                style = Stroke(width = 1.dp.toPx()),
-            )
-
-            // 76 precision hairline radial ticks spanning edge-to-edge along the dome rim
-            val tickCount = 76
-            val sweepDeg = 76.0
-            val startDeg = -90.0 - sweepDeg / 2.0
-            val shortTick = 6.5.dp.toPx()
-            val majorTick = 11.dp.toPx()
-            val needleTick = 18.dp.toPx()
-            val hairlineStroke = 1.1.dp.toPx()
-            val majorStroke = 1.45.dp.toPx()
-
-            for (i in 0..tickCount) {
-                val fraction = i.toFloat() / tickCount.toFloat()
-                val angleRad = (startDeg + sweepDeg * fraction) * (PI / 180.0)
-                val cosA = cos(angleRad).toFloat()
-                val sinA = sin(angleRad).toFloat()
-
-                val isMajor = i % 5 == 0
-                val isElapsed = fraction <= animatedDialFraction
-                val tickLen = if (isMajor) majorTick else shortTick
-
-                val innerR = arcRadius - tickLen * 0.42f
-                val outerR = arcRadius + tickLen * 0.58f
-
-                drawLine(
-                    color = if (isElapsed) {
-                        Color.White.copy(alpha = if (isMajor) 0.96f else 0.72f)
-                    } else {
-                        Color.White.copy(alpha = if (isMajor) 0.36f else 0.20f)
-                    },
-                    start = Offset(circleCenterX + cosA * innerR, circleCenterY + sinA * innerR),
-                    end = Offset(circleCenterX + cosA * outerR, circleCenterY + sinA * outerR),
-                    strokeWidth = if (isMajor) majorStroke else hairlineStroke,
-                    cap = StrokeCap.Round,
-                )
-            }
-
-            // Glowing indicator needle at exact playback progress
-            val needleAngle = (startDeg + sweepDeg * animatedDialFraction) * (PI / 180.0)
-            val nCos = cos(needleAngle).toFloat()
-            val nSin = sin(needleAngle).toFloat()
-            val nInner = arcRadius - needleTick * 0.42f
-            val nOuter = arcRadius + needleTick * 0.68f
-            val nStart = Offset(circleCenterX + nCos * nInner, circleCenterY + nSin * nInner)
-            val nEnd = Offset(circleCenterX + nCos * nOuter, circleCenterY + nSin * nOuter)
-
-            drawLine(
-                color = Color.White.copy(alpha = 0.28f),
-                start = nStart,
-                end = nEnd,
-                strokeWidth = 5.5.dp.toPx(),
-                cap = StrokeCap.Round,
-            )
-            drawLine(
-                color = Color.White,
-                start = nStart,
-                end = nEnd,
-                strokeWidth = 2.1.dp.toPx(),
-                cap = StrokeCap.Round,
-            )
-        }
-
-        // 3. Interactive scrub hit target overlaid right along the curved radial dial
-        val scrubTopPx = (dialCrestY - with(density) { 26.dp.toPx() }).coerceAtLeast(0f)
-        val scrubHeightDp = with(density) { (edgeDropPx + 52.dp.toPx()).toDp() }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .offset { IntOffset(0, scrubTopPx.roundToInt()) }
-                .height(scrubHeightDp)
-                .pointerInput(durationMs > 0L) {
-                    if (durationMs <= 0L) return@pointerInput
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        val padPx = 12.dp.toPx()
-                        val usableW = (size.width - padPx * 2f).coerceAtLeast(1f)
-                        var currentFraction = ((down.position.x - padPx) / usableW).coerceIn(0f, 1f)
-                        isScrubbingArc = true
-                        arcScrubFraction = currentFraction
-
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) {
-                                isScrubbingArc = false
-                                onSeekTo((currentFraction * durationMs).toLong().coerceIn(0L, durationMs))
-                                break
-                            }
-                            change.consume()
-                            currentFraction = ((change.position.x - padPx) / usableW).coerceIn(0f, 1f)
-                            arcScrubFraction = currentFraction
-                        }
-                    }
-                },
         )
 
-        // 4. Lower Dome Content: Timestamps + Full-Width Kinetic Lyrics + Song Info + Utility Pill + Controls
-        val lowerContentTopDp = with(density) { (dialBottomEdgeY + 12.dp.toPx()).toDp() }
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = lowerContentTopDp)
                 .navigationBarsPadding(),
         ) {
-            // Subtle timestamps safely below the dial ends (guaranteed zero tick collision)
-            Row(
+            AnimatedContent(
+                targetState = isLyricsExpanded,
+                transitionSpec = {
+                    if (targetState) {
+                        (
+                            fadeIn(tween(340, delayMillis = 60)) +
+                                slideInVertically(spring(dampingRatio = 0.86f, stiffness = 340f)) { it / 10 }
+                            ) togetherWith (
+                            fadeOut(tween(220)) +
+                                slideOutVertically(tween(250)) { -it / 12 }
+                            )
+                    } else {
+                        (
+                            fadeIn(tween(340, delayMillis = 60)) +
+                                slideInVertically(spring(dampingRatio = 0.86f, stiffness = 340f)) { -it / 10 }
+                            ) togetherWith (
+                            fadeOut(tween(220)) +
+                                slideOutVertically(tween(250)) { it / 12 }
+                            )
+                    }
+                },
+                label = "now_playing_lyrics_morph",
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = formatDuration(displayedPositionMs),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = Color.White.copy(alpha = 0.56f),
-                )
-                Text(
-                    text = formatDuration(durationMs),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = Color.White.copy(alpha = 0.56f),
-                )
-            }
+                    .weight(1f),
+            ) { expanded ->
+                if (!expanded) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        // 1. Soft atmospheric blurred artwork backdrop
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .fillMaxHeight(0.68f)
+                                .align(Alignment.TopCenter),
+                        ) {
+                            val backdropMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                Modifier
+                                    .fillMaxSize()
+                                    .blur(28.dp)
+                                    .alpha(0.62f)
+                            } else {
+                                Modifier
+                                    .fillMaxSize()
+                                    .alpha(0.36f)
+                            }
+                            if (track.artworkUri != null) {
+                                ArtworkImage(
+                                    uri = track.artworkUri,
+                                    contentDescription = null,
+                                    cornerRadius = 0.dp,
+                                    placeholderIconSize = 64.dp,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = backdropMod,
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            colorStops = arrayOf(
+                                                0.0f to Color.Black.copy(alpha = 0.42f),
+                                                0.55f to dominantColor.copy(alpha = 0.24f),
+                                                1.0f to domeTopColor.copy(alpha = 0.88f),
+                                            ),
+                                        ),
+                                    ),
+                            )
+                        }
 
-            // Full-width kinetic word-pop lyrics preview (generous breathing room)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .clipToBounds()
-                    .padding(horizontal = 24.dp, vertical = 6.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                KineticKaraokeLyrics(
-                    lyrics = lyrics,
-                    isLoading = uiState.isLoadingLyrics,
-                    activeLineIndex = activeLyricIndex,
-                    positionMs = lyricsPositionMs,
-                    durationMs = durationMs,
-                    onSeekTo = { targetMs ->
-                        onSeekTo((targetMs - uiState.lyricsOffsetMs).coerceIn(0L, durationMs))
-                    },
-                    onOpenFullLyrics = { showFullLyrics = true },
-                )
-            }
+                        // 1b. Framed centered 1:1 cover card + top header safely above the dome crest
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(dialCrestDp)
+                                .align(Alignment.TopCenter)
+                                .statusBarsPadding(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.28f))
+                                        .border(0.7.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                                        .clickable(onClick = onNavigateBack),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_arrow_back),
+                                        contentDescription = stringResource(R.string.cd_navigate_back),
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                                Text(
+                                    text = stringResource(R.string.screen_now_playing),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color.White.copy(alpha = 0.68f),
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Spacer(modifier = Modifier.size(40.dp))
+                            }
 
-            if (!uiState.onlineErrorMessage.isNullOrBlank()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp)
-                        .padding(bottom = 8.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xCC3B1316))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                ) {
-                    Text(
-                        text = uiState.onlineErrorMessage,
-                        fontSize = 12.sp,
-                        lineHeight = 16.sp,
-                        color = Color(0xFFFFD6D9),
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .padding(bottom = 12.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(coverSize)
+                                        .shadow(
+                                            elevation = 20.dp,
+                                            shape = RoundedCornerShape(20.dp),
+                                            ambientColor = Color.Black,
+                                            spotColor = Color.Black,
+                                        )
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .border(0.9.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(20.dp)),
+                                ) {
+                                    ArtworkImage(
+                                        uri = track.artworkUri,
+                                        contentDescription = stringResource(R.string.cd_artwork_placeholder),
+                                        cornerRadius = 20.dp,
+                                        placeholderIconSize = 64.dp,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                            }
+                        }
+
+                        // 2. Curved Atmospheric Dome + 76-Tick Precision Radial Dial (zero straight seam!)
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val center = Offset(circleCenterX, circleCenterY)
+                            val featherRadius = arcRadius + 74.dp.toPx()
+
+                            // Soft feathered curved halo melting hero backdrop smoothly into dome
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colorStops = arrayOf(
+                                        ((arcRadius - 8.dp.toPx()) / featherRadius).coerceIn(0f, 0.98f) to domeTopColor.copy(alpha = 0.92f),
+                                        ((arcRadius + 16.dp.toPx()) / featherRadius).coerceIn(0f, 0.99f) to domeTopColor.copy(alpha = 0.52f),
+                                        1.0f to Color.Transparent,
+                                    ),
+                                    center = center,
+                                    radius = featherRadius,
+                                ),
+                                radius = featherRadius,
+                                center = center,
+                            )
+
+                            // Main curved dome surface rising smoothly under the dial ticks
+                            val domeBrush = Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.0f to domeTopColor.copy(alpha = 0.92f),
+                                    0.45f to lerp(domeTopColor, deepAtmosphereColor, 0.45f),
+                                    1.0f to deepAtmosphereColor,
+                                ),
+                                startY = dialCrestY,
+                                endY = size.height,
+                            )
+                            drawCircle(
+                                brush = domeBrush,
+                                radius = arcRadius,
+                                center = center,
+                            )
+                            if (circleCenterY < size.height) {
+                                drawRect(
+                                    color = deepAtmosphereColor,
+                                    topLeft = Offset(0f, circleCenterY - 2f),
+                                    size = Size(size.width, size.height - circleCenterY + 4f),
+                                )
+                            }
+
+                            // Whisper-thin luminous glass rim along the curved dome edge
+                            val rimRadius = arcRadius - 1.dp.toPx()
+                            drawCircle(
+                                color = Color.White.copy(alpha = 0.14f),
+                                radius = rimRadius,
+                                center = center,
+                                style = Stroke(width = 1.dp.toPx()),
+                            )
+
+                            // 76 precision hairline radial ticks spanning edge-to-edge along the dome rim
+                            val tickCount = 76
+                            val sweepDeg = 76.0
+                            val startDeg = -90.0 - sweepDeg / 2.0
+                            val shortTick = 6.5.dp.toPx()
+                            val majorTick = 11.dp.toPx()
+                            val needleTick = 18.dp.toPx()
+                            val hairlineStroke = 1.1.dp.toPx()
+                            val majorStroke = 1.45.dp.toPx()
+
+                            for (i in 0..tickCount) {
+                                val fraction = i.toFloat() / tickCount.toFloat()
+                                val angleRad = (startDeg + sweepDeg * fraction) * (PI / 180.0)
+                                val cosA = cos(angleRad).toFloat()
+                                val sinA = sin(angleRad).toFloat()
+
+                                val isMajor = i % 5 == 0
+                                val isElapsed = fraction <= animatedDialFraction
+                                val tickLen = if (isMajor) majorTick else shortTick
+
+                                val innerR = arcRadius - tickLen * 0.42f
+                                val outerR = arcRadius + tickLen * 0.58f
+
+                                drawLine(
+                                    color = if (isElapsed) {
+                                        Color.White.copy(alpha = if (isMajor) 0.96f else 0.72f)
+                                    } else {
+                                        Color.White.copy(alpha = if (isMajor) 0.36f else 0.20f)
+                                    },
+                                    start = Offset(circleCenterX + cosA * innerR, circleCenterY + sinA * innerR),
+                                    end = Offset(circleCenterX + cosA * outerR, circleCenterY + sinA * outerR),
+                                    strokeWidth = if (isMajor) majorStroke else hairlineStroke,
+                                    cap = StrokeCap.Round,
+                                )
+                            }
+
+                            // Glowing indicator needle at exact playback progress
+                            val needleAngle = (startDeg + sweepDeg * animatedDialFraction) * (PI / 180.0)
+                            val nCos = cos(needleAngle).toFloat()
+                            val nSin = sin(needleAngle).toFloat()
+                            val nInner = arcRadius - needleTick * 0.42f
+                            val nOuter = arcRadius + needleTick * 0.68f
+                            val nStart = Offset(circleCenterX + nCos * nInner, circleCenterY + nSin * nInner)
+                            val nEnd = Offset(circleCenterX + nCos * nOuter, circleCenterY + nSin * nOuter)
+
+                            drawLine(
+                                color = Color.White.copy(alpha = 0.28f),
+                                start = nStart,
+                                end = nEnd,
+                                strokeWidth = 5.5.dp.toPx(),
+                                cap = StrokeCap.Round,
+                            )
+                            drawLine(
+                                color = Color.White,
+                                start = nStart,
+                                end = nEnd,
+                                strokeWidth = 2.1.dp.toPx(),
+                                cap = StrokeCap.Round,
+                            )
+                        }
+
+                        // 3. Interactive scrub hit target overlaid right along the curved radial dial
+                        val scrubTopPx = (dialCrestY - with(density) { 26.dp.toPx() }).coerceAtLeast(0f)
+                        val scrubHeightDp = with(density) { (edgeDropPx + 52.dp.toPx()).toDp() }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .offset { IntOffset(0, scrubTopPx.roundToInt()) }
+                                .height(scrubHeightDp)
+                                .pointerInput(durationMs > 0L) {
+                                    if (durationMs <= 0L) return@pointerInput
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        val padPx = 12.dp.toPx()
+                                        val usableW = (size.width - padPx * 2f).coerceAtLeast(1f)
+                                        var currentFraction = ((down.position.x - padPx) / usableW).coerceIn(0f, 1f)
+                                        isScrubbingArc = true
+                                        arcScrubFraction = currentFraction
+
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                            if (!change.pressed) {
+                                                isScrubbingArc = false
+                                                onSeekTo((currentFraction * durationMs).toLong().coerceIn(0L, durationMs))
+                                                break
+                                            }
+                                            change.consume()
+                                            currentFraction = ((change.position.x - padPx) / usableW).coerceIn(0f, 1f)
+                                            arcScrubFraction = currentFraction
+                                        }
+                                    }
+                                },
+                        )
+
+                        // 4. Lower Dome Content: Timestamps + Full-Width Kinetic Lyrics + Song Info
+                        val lowerContentTopDp = with(density) { (dialBottomEdgeY + 12.dp.toPx()).toDp() }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = lowerContentTopDp),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 24.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = formatDuration(displayedPositionMs),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color.White.copy(alpha = 0.56f),
+                                )
+                                Text(
+                                    text = formatDuration(durationMs),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color.White.copy(alpha = 0.56f),
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                                    .clipToBounds()
+                                    .padding(horizontal = 24.dp, vertical = 6.dp),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                KineticKaraokeLyrics(
+                                    lyrics = lyrics,
+                                    isLoading = uiState.isLoadingLyrics,
+                                    activeLineIndex = activeLyricIndex,
+                                    positionMs = lyricsPositionMs,
+                                    durationMs = durationMs,
+                                    onSeekTo = { targetMs ->
+                                        onSeekTo((targetMs - uiState.lyricsOffsetMs).coerceIn(0L, durationMs))
+                                    },
+                                    onOpenFullLyrics = { isLyricsExpanded = true },
+                                )
+                            }
+
+                            if (!uiState.onlineErrorMessage.isNullOrBlank()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 24.dp)
+                                        .padding(bottom = 8.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color(0xCC3B1316))
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                ) {
+                                    Text(
+                                        text = uiState.onlineErrorMessage,
+                                        fontSize = 12.sp,
+                                        lineHeight = 16.sp,
+                                        color = Color(0xFFFFD6D9),
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 24.dp, vertical = 8.dp),
+                            ) {
+                                Text(
+                                    text = displayTitle,
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = track.artist,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color.White.copy(alpha = 0.66f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    ExpandedLyricsStage(
+                        track = track,
+                        displayTitle = displayTitle,
+                        lyrics = lyrics,
+                        isLoadingLyrics = uiState.isLoadingLyrics,
+                        activeLineIndex = activeLyricIndex,
+                        dominantColor = dominantColor,
+                        deepColor = deepAtmosphereColor,
+                        positionMs = displayedPositionMs,
+                        durationMs = durationMs,
+                        lyricsOffsetMs = uiState.lyricsOffsetMs,
+                        onAdjustLyricsOffset = onAdjustLyricsOffset,
+                        onResetLyricsOffset = onResetLyricsOffset,
+                        onSeekTo = onSeekTo,
+                        onCollapseLyrics = { isLyricsExpanded = false },
                     )
                 }
             }
 
-            // Clean editorial Artist + Cleaned Song Title row
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp),
-            ) {
-                Text(
-                    text = displayTitle,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = track.artist,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = Color.White.copy(alpha = 0.66f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Horizontal Liquid-Glass Action Pill (Like, Download, Add Playlist, Queue, Fullscreen Lyrics)
+            // Persistent Bottom Chrome (always visible & interactive in both Cover & Lyrics modes!)
             val activeVideoId = uiState.currentSavedTrack?.videoId
             val isDownloaded = activeVideoId != null &&
                 uiState.downloadedTracks.any { it.videoId == activeVideoId }
@@ -716,95 +761,71 @@ fun NowPlayingScreen(
             val hasQueue = uiState.queueEntries.isNotEmpty()
             val hasLyrics = lyrics != null && lyrics.lines.isNotEmpty()
 
-            if (uiState.currentSavedTrack != null || hasQueue || hasLyrics) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp)
-                        .height(46.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(Color.White.copy(alpha = 0.06f))
-                        .border(0.7.dp, Color.White.copy(alpha = 0.11f), RoundedCornerShape(18.dp))
-                        .padding(horizontal = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (uiState.currentSavedTrack != null) {
-                        IconButton(
-                            onClick = onToggleLike,
-                            modifier = Modifier.size(40.dp),
-                        ) {
+            val lyricsPillBg by animateColorAsState(
+                targetValue = if (isLyricsExpanded) Color.White.copy(alpha = 0.22f) else Color.Transparent,
+                animationSpec = tween(220),
+                label = "lyrics_pill_bg",
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .height(46.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color.White.copy(alpha = 0.06f))
+                    .border(0.7.dp, Color.White.copy(alpha = 0.11f), RoundedCornerShape(18.dp))
+                    .padding(horizontal = 6.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (uiState.currentSavedTrack != null) {
+                    IconButton(
+                        onClick = onToggleLike,
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(
+                                if (uiState.isCurrentTrackLiked) {
+                                    R.drawable.ic_favorite
+                                } else {
+                                    R.drawable.ic_favorite_border
+                                },
+                            ),
+                            contentDescription = stringResource(
+                                if (uiState.isCurrentTrackLiked) {
+                                    R.string.cd_unlike_track
+                                } else {
+                                    R.string.cd_like_track
+                                },
+                            ),
+                            tint = if (uiState.isCurrentTrackLiked) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                Color.White.copy(alpha = 0.84f)
+                            },
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = { if (!isDownloaded && !isDownloading) onDownloadCurrentTrack() },
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        if (isDownloading) {
+                            CircularProgressIndicator(
+                                color = MaterialTheme.colorScheme.primary,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        } else {
                             Icon(
                                 painter = painterResource(
-                                    if (uiState.isCurrentTrackLiked) {
-                                        R.drawable.ic_favorite
-                                    } else {
-                                        R.drawable.ic_favorite_border
-                                    },
+                                    if (isDownloaded) R.drawable.ic_download_done else R.drawable.ic_download,
                                 ),
                                 contentDescription = stringResource(
-                                    if (uiState.isCurrentTrackLiked) {
-                                        R.string.cd_unlike_track
-                                    } else {
-                                        R.string.cd_like_track
-                                    },
+                                    if (isDownloaded) R.string.cd_downloaded_track else R.string.cd_download_track,
                                 ),
-                                tint = if (uiState.isCurrentTrackLiked) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    Color.White.copy(alpha = 0.84f)
-                                },
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                        IconButton(
-                            onClick = { if (!isDownloaded && !isDownloading) onDownloadCurrentTrack() },
-                            modifier = Modifier.size(40.dp),
-                        ) {
-                            if (isDownloading) {
-                                CircularProgressIndicator(
-                                    color = MaterialTheme.colorScheme.primary,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            } else {
-                                Icon(
-                                    painter = painterResource(
-                                        if (isDownloaded) R.drawable.ic_download_done else R.drawable.ic_download,
-                                    ),
-                                    contentDescription = stringResource(
-                                        if (isDownloaded) R.string.cd_downloaded_track else R.string.cd_download_track,
-                                    ),
-                                    tint = if (isDownloaded) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        Color.White.copy(alpha = 0.84f)
-                                    },
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = { showAddToPlaylist = true },
-                            modifier = Modifier.size(40.dp),
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_playlist_add),
-                                contentDescription = stringResource(R.string.cd_add_to_playlist),
-                                tint = Color.White.copy(alpha = 0.84f),
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    }
-                    if (hasQueue) {
-                        IconButton(
-                            onClick = { showQueueSheet = true },
-                            modifier = Modifier.size(40.dp),
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_queue_music),
-                                contentDescription = stringResource(R.string.cd_open_queue),
-                                tint = if (uiState.manualQueueCount > 0) {
+                                tint = if (isDownloaded) {
                                     MaterialTheme.colorScheme.primary
                                 } else {
                                     Color.White.copy(alpha = 0.84f)
@@ -813,24 +834,58 @@ fun NowPlayingScreen(
                             )
                         }
                     }
-                    if (hasLyrics) {
-                        IconButton(
-                            onClick = { showFullLyrics = true },
-                            modifier = Modifier.size(40.dp),
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_lyrics),
-                                contentDescription = stringResource(R.string.lyrics_show_full),
-                                tint = Color.White.copy(alpha = 0.84f),
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
+                    IconButton(
+                        onClick = { showAddToPlaylist = true },
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_playlist_add),
+                            contentDescription = stringResource(R.string.cd_add_to_playlist),
+                            tint = Color.White.copy(alpha = 0.84f),
+                            modifier = Modifier.size(20.dp),
+                        )
                     }
                 }
-                Spacer(modifier = Modifier.height(8.dp))
+                if (hasQueue) {
+                    IconButton(
+                        onClick = { showQueueSheet = true },
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_queue_music),
+                            contentDescription = stringResource(R.string.cd_open_queue),
+                            tint = if (uiState.manualQueueCount > 0) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                Color.White.copy(alpha = 0.84f)
+                            },
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .size(width = 44.dp, height = 34.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(lyricsPillBg)
+                        .clickable { isLyricsExpanded = !isLyricsExpanded },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_lyrics),
+                        contentDescription = stringResource(R.string.lyrics_show_full),
+                        tint = when {
+                            isLyricsExpanded -> Color.White
+                            hasLyrics -> Color.White.copy(alpha = 0.86f)
+                            else -> Color.White.copy(alpha = 0.44f)
+                        },
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
 
-            // Sleek playback controls bar with crisp white circular focal Play/Pause
+            Spacer(modifier = Modifier.height(8.dp))
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1204,63 +1259,352 @@ private fun buildKaraokeAnnotatedString(
 }
 
 @Composable
-private fun FullScreenLyricsDialog(
+private fun ExpandedLyricsStage(
     track: Track,
     displayTitle: String,
-    lyrics: TrackLyrics,
+    lyrics: TrackLyrics?,
+    isLoadingLyrics: Boolean,
     activeLineIndex: Int,
     dominantColor: Color,
     deepColor: Color,
-    isPlaying: Boolean,
     positionMs: Long,
     durationMs: Long,
     lyricsOffsetMs: Long,
     onAdjustLyricsOffset: (Long) -> Unit,
     onResetLyricsOffset: () -> Unit,
     onSeekTo: (Long) -> Unit,
-    onTogglePlayPause: () -> Unit,
-    onDismiss: () -> Unit,
+    onCollapseLyrics: () -> Unit,
 ) {
     val listState = rememberLazyListState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var isShareMode by rememberSaveable { mutableStateOf(false) }
+    var isShareMode by rememberSaveable(track.id) { mutableStateOf(false) }
     var isRenderingShare by remember { mutableStateOf(false) }
     val selectedLineIndices = remember { mutableStateListOf<Int>() }
 
     LaunchedEffect(activeLineIndex) {
-        if (!isShareMode && lyrics.isSynced && activeLineIndex in lyrics.lines.indices) {
+        if (!isShareMode && lyrics != null && lyrics.isSynced && activeLineIndex in lyrics.lines.indices) {
             listState.animateScrollToItem(
                 index = (activeLineIndex - 2).coerceAtLeast(0),
             )
         }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding(),
     ) {
-        Column(
+        // Subtle top bar: Collapse pill + sync offset controls (if synced) + Share Lyrics button
+        Row(
             modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(dominantColor, deepColor),
-                    ),
-                )
-                .statusBarsPadding()
-                .navigationBarsPadding(),
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.24f))
+                    .border(0.7.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                    .clickable(onClick = onCollapseLyrics),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_arrow_back),
+                    contentDescription = stringResource(R.string.cd_close_lyrics),
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (lyrics?.isSynced == true) {
+                    val offsetSeconds = lyricsOffsetMs / 1000.0
+                    val offsetText = String.format(Locale.US, "%+.1fs", offsetSeconds)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(Color.White.copy(alpha = 0.10f))
+                                .clickable { onAdjustLyricsOffset(-500L) }
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                        ) {
+                            Text(
+                                text = "-0.5s",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(Color.White.copy(alpha = if (lyricsOffsetMs != 0L) 0.22f else 0.08f))
+                                .clickable(onClick = onResetLyricsOffset)
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                        ) {
+                            Text(
+                                text = "${stringResource(R.string.lyrics_sync_label)} $offsetText",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color.White.copy(alpha = 0.90f),
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(Color.White.copy(alpha = 0.10f))
+                                .clickable { onAdjustLyricsOffset(500L) }
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                        ) {
+                            Text(
+                                text = "+0.5s",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
+                            )
+                        }
+                    }
+                } else {
+                    Text(
+                        text = stringResource(R.string.lyrics_show_full),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White.copy(alpha = 0.72f),
+                    )
+                }
+            }
+
+            if (lyrics != null && lyrics.lines.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isShareMode) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                            } else {
+                                Color.Black.copy(alpha = 0.24f)
+                            },
+                        )
+                        .border(0.7.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                        .clickable {
+                            isShareMode = !isShareMode
+                            selectedLineIndices.clear()
+                            if (isShareMode && activeLineIndex in lyrics.lines.indices) {
+                                selectedLineIndices.add(activeLineIndex)
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_share),
+                        contentDescription = stringResource(R.string.cd_share_lyrics),
+                        tint = if (isShareMode) MaterialTheme.colorScheme.primary else Color.White,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            } else {
+                Spacer(modifier = Modifier.size(40.dp))
+            }
+        }
+
+        if (isShareMode && lyrics != null) {
+            Text(
+                text = "${stringResource(R.string.lyrics_share_hint)} (${selectedLineIndices.size}/4)",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color.White.copy(alpha = 0.85f),
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+            )
+        }
+
+        // Main scrollable lyrics body with gentle top/bottom fade
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+        ) {
+            when {
+                isLoadingLyrics -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = stringResource(R.string.lyrics_loading),
+                                fontSize = 15.sp,
+                                color = Color.White.copy(alpha = 0.72f),
+                            )
+                        }
+                    }
+                }
+
+                lyrics == null || lyrics.lines.isEmpty() -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.lyrics_unavailable),
+                            fontSize = 16.sp,
+                            color = Color.White.copy(alpha = 0.56f),
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+
+                else -> {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(18.dp),
+                    ) {
+                        itemsIndexed(
+                            items = lyrics.lines,
+                            key = { idx, line -> "${idx}_${line.timeMs}" },
+                        ) { index, line ->
+                            val isCurrent = lyrics.isSynced && index == activeLineIndex
+                            val isPassed = lyrics.isSynced && activeLineIndex >= 0 && index < activeLineIndex
+                            val isSelectedForShare = isShareMode && index in selectedLineIndices
+                            val color = when {
+                                isShareMode -> if (isSelectedForShare) Color.White else Color.White.copy(alpha = 0.48f)
+                                isCurrent -> Color.White
+                                isPassed -> Color.White.copy(alpha = 0.34f)
+                                else -> Color.White.copy(alpha = 0.62f)
+                            }
+                            val rowMod = when {
+                                isShareMode -> Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (isSelectedForShare) Color.White.copy(alpha = 0.16f) else Color.Transparent,
+                                    )
+                                    .clickable {
+                                        if (index in selectedLineIndices) {
+                                            selectedLineIndices.remove(index)
+                                        } else if (selectedLineIndices.size < 4) {
+                                            selectedLineIndices.add(index)
+                                        }
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+
+                                lyrics.isSynced && line.timeMs >= 0L -> Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        onSeekTo((line.timeMs - lyricsOffsetMs).coerceIn(0L, durationMs))
+                                    }
+                                    .padding(vertical = 2.dp)
+
+                                else -> Modifier.fillMaxWidth()
+                            }
+
+                            Text(
+                                text = line.text,
+                                fontSize = if (isCurrent || isSelectedForShare) 24.sp else 20.sp,
+                                lineHeight = if (isCurrent || isSelectedForShare) 32.sp else 27.sp,
+                                fontWeight = if (isCurrent || isSelectedForShare) FontWeight.ExtraBold else FontWeight.Bold,
+                                color = color,
+                                modifier = rowMod,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Soft bottom atmospheric fade before the compact track strip
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(24.dp)
+                    .align(Alignment.BottomCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, deepColor.copy(alpha = 0.72f)),
+                        ),
+                    ),
+            )
+        }
+
+        // Compact Song Strip (tap thumbnail or row to smoothly return to Cover & Curved Dial!)
+        if (isShareMode && lyrics != null && lyrics.lines.isNotEmpty()) {
+            Button(
+                onClick = {
+                    val chosen = selectedLineIndices
+                        .sorted()
+                        .mapNotNull { lyrics.lines.getOrNull(it)?.text }
+                    if (chosen.isNotEmpty() && !isRenderingShare) {
+                        isRenderingShare = true
+                        scope.launch {
+                            LyricsCardSharer.shareLyricsCard(
+                                context = context,
+                                title = displayTitle,
+                                artist = track.artist,
+                                artworkUri = track.artworkUri,
+                                selectedLines = chosen,
+                                dominantArgb = dominantColor.toArgb(),
+                                deepArgb = deepColor.toArgb(),
+                            )
+                            isRenderingShare = false
+                            isShareMode = false
+                            selectedLineIndices.clear()
+                        }
+                    }
+                },
+                enabled = selectedLineIndices.isNotEmpty() && !isRenderingShare,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    text = if (isRenderingShare) {
+                        stringResource(R.string.lyrics_share_rendering)
+                    } else {
+                        stringResource(R.string.lyrics_share_action)
+                    },
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        } else {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .clickable(onClick = onCollapseLyrics)
+                    .padding(horizontal = 24.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                ArtworkImage(
+                    uri = track.artworkUri,
+                    contentDescription = displayTitle,
+                    cornerRadius = 8.dp,
+                    placeholderIconSize = 18.dp,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(42.dp),
+                )
+                Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = displayTitle,
-                        style = MaterialTheme.typography.titleMedium,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.White,
                         maxLines = 1,
@@ -1268,254 +1612,111 @@ private fun FullScreenLyricsDialog(
                     )
                     Text(
                         text = track.artist,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.7f),
+                        fontSize = 12.sp,
+                        color = Color.White.copy(alpha = 0.64f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                IconButton(
-                    onClick = {
-                        isShareMode = !isShareMode
-                        selectedLineIndices.clear()
-                        if (isShareMode && activeLineIndex in lyrics.lines.indices) {
-                            selectedLineIndices.add(activeLineIndex)
-                        }
-                    },
-                    modifier = Modifier.size(44.dp),
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_share),
-                        contentDescription = stringResource(R.string.cd_share_lyrics),
-                        tint = if (isShareMode) MaterialTheme.colorScheme.primary else Color.White,
-                        modifier = Modifier.size(21.dp),
-                    )
-                }
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.size(44.dp),
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_close),
-                        contentDescription = stringResource(R.string.cd_close_lyrics),
-                        tint = Color.White,
-                    )
-                }
             }
 
-            if (isShareMode) {
-                Text(
-                    text = "${stringResource(R.string.lyrics_share_hint)} (${selectedLineIndices.size}/4)",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = Color.White.copy(alpha = 0.85f),
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
-                )
-            }
-
-            if (lyrics.isSynced) {
-                val offsetSeconds = lyricsOffsetMs / 1000.0
-                val offsetText = String.format(Locale.US, "%+.1fs", offsetSeconds)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(Color.White.copy(alpha = 0.12f))
-                            .clickable { onAdjustLyricsOffset(-500L) }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                    ) {
-                        Text(
-                            text = "-0.5s",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(Color.White.copy(alpha = if (lyricsOffsetMs != 0L) 0.20f else 0.08f))
-                            .clickable(onClick = onResetLyricsOffset)
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                    ) {
-                        Text(
-                            text = "${stringResource(R.string.lyrics_sync_label)} $offsetText",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color.White.copy(alpha = 0.90f),
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(Color.White.copy(alpha = 0.12f))
-                            .clickable { onAdjustLyricsOffset(500L) }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                    ) {
-                        Text(
-                            text = "+0.5s",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
-                        )
-                    }
-                }
-            }
-
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp),
-            ) {
-                itemsIndexed(
-                    items = lyrics.lines,
-                    key = { idx, line -> "${idx}_${line.timeMs}" },
-                ) { index, line ->
-                    val isCurrent = lyrics.isSynced && index == activeLineIndex
-                    val isPassed = lyrics.isSynced && activeLineIndex >= 0 && index < activeLineIndex
-                    val isSelectedForShare = isShareMode && index in selectedLineIndices
-                    val color = when {
-                        isShareMode -> if (isSelectedForShare) Color.White else Color.White.copy(alpha = 0.50f)
-                        isCurrent -> Color.White
-                        isPassed -> Color.White.copy(alpha = 0.36f)
-                        else -> Color.White.copy(alpha = 0.65f)
-                    }
-                    val rowMod = when {
-                        isShareMode -> Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(
-                                if (isSelectedForShare) Color.White.copy(alpha = 0.16f) else Color.Transparent,
-                            )
-                            .clickable {
-                                if (index in selectedLineIndices) {
-                                    selectedLineIndices.remove(index)
-                                } else if (selectedLineIndices.size < 4) {
-                                    selectedLineIndices.add(index)
-                                }
-                            }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                        lyrics.isSynced && line.timeMs >= 0L -> Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable {
-                                onSeekTo((line.timeMs - lyricsOffsetMs).coerceIn(0L, durationMs))
-                            }
-                            .padding(vertical = 2.dp)
-                        else -> Modifier.fillMaxWidth()
-                    }
-
-                    Text(
-                        text = line.text,
-                        fontSize = if (isCurrent || isSelectedForShare) 24.sp else 20.sp,
-                        lineHeight = if (isCurrent || isSelectedForShare) 32.sp else 27.sp,
-                        fontWeight = if (isCurrent || isSelectedForShare) FontWeight.ExtraBold else FontWeight.Bold,
-                        color = color,
-                        modifier = rowMod,
-                    )
-                }
-            }
-
-            Column(
+            // Sleek custom thin seek bar (matches modern Apple Music / Spotify track without bulky thumb)
+            SleekThinSeekBar(
+                positionMs = positionMs,
+                durationMs = durationMs,
+                onSeekTo = onSeekTo,
+                modifier = Modifier.padding(horizontal = 24.dp),
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 14.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                    .padding(horizontal = 24.dp)
+                    .padding(bottom = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Slider(
-                    value = positionMs.coerceIn(0L, durationMs.coerceAtLeast(1L)).toFloat(),
-                    onValueChange = { onSeekTo(it.toLong()) },
-                    valueRange = 0f..durationMs.coerceAtLeast(1L).toFloat(),
-                    enabled = durationMs > 0L,
-                    colors = SliderDefaults.colors(
-                        thumbColor = Color.White,
-                        activeTrackColor = Color.White,
-                        inactiveTrackColor = Color.White.copy(alpha = 0.25f),
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
+                Text(
+                    text = formatDuration(positionMs),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color.White.copy(alpha = 0.56f),
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = formatDuration(positionMs),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.72f),
-                    )
-                    Text(
-                        text = formatDuration(durationMs),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.72f),
-                    )
-                }
-                Spacer(modifier = Modifier.height(6.dp))
-                if (isShareMode) {
-                    Button(
-                        onClick = {
-                            val chosen = selectedLineIndices
-                                .sorted()
-                                .mapNotNull { lyrics.lines.getOrNull(it)?.text }
-                            if (chosen.isNotEmpty() && !isRenderingShare) {
-                                isRenderingShare = true
-                                scope.launch {
-                                    LyricsCardSharer.shareLyricsCard(
-                                        context = context,
-                                        title = displayTitle,
-                                        artist = track.artist,
-                                        artworkUri = track.artworkUri,
-                                        selectedLines = chosen,
-                                        dominantArgb = dominantColor.toArgb(),
-                                        deepArgb = deepColor.toArgb(),
-                                    )
-                                    isRenderingShare = false
-                                    isShareMode = false
-                                    selectedLineIndices.clear()
-                                }
-                            }
-                        },
-                        enabled = selectedLineIndices.isNotEmpty() && !isRenderingShare,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = if (isRenderingShare) {
-                                stringResource(R.string.lyrics_share_rendering)
-                            } else {
-                                stringResource(R.string.lyrics_share_action)
-                            },
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                } else {
-                    FilledIconButton(
-                        onClick = onTogglePlayPause,
-                        modifier = Modifier.size(52.dp),
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = Color.White.copy(alpha = 0.16f),
-                            contentColor = Color.White,
-                        ),
-                    ) {
-                        Icon(
-                            painter = painterResource(
-                                if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play,
-                            ),
-                            contentDescription = stringResource(
-                                if (isPlaying) R.string.cd_pause else R.string.cd_play,
-                            ),
-                            modifier = Modifier.size(26.dp),
-                        )
-                    }
+                Text(
+                    text = formatDuration(durationMs),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color.White.copy(alpha = 0.56f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SleekThinSeekBar(
+    positionMs: Long,
+    durationMs: Long,
+    onSeekTo: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var isDragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(0f) }
+    val liveFraction = if (durationMs > 0L) {
+        (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val fraction = if (isDragging) dragFraction else liveFraction
+    val latestDuration by rememberUpdatedState(durationMs)
+    val latestOnSeek by rememberUpdatedState(onSeekTo)
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(24.dp)
+            .pointerInput(durationMs > 0L) {
+                if (durationMs <= 0L) return@pointerInput
+                detectTapGestures { offset ->
+                    val frac = (offset.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    latestOnSeek((frac * latestDuration).toLong().coerceIn(0L, latestDuration))
                 }
             }
+            .pointerInput(durationMs > 0L) {
+                if (durationMs <= 0L) return@pointerInput
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        isDragging = true
+                        dragFraction = (offset.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        dragFraction = (change.position.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    },
+                    onDragEnd = {
+                        isDragging = false
+                        latestOnSeek((dragFraction * latestDuration).toLong().coerceIn(0L, latestDuration))
+                    },
+                    onDragCancel = {
+                        isDragging = false
+                    },
+                )
+            },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(if (isDragging) 6.dp else 4.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.22f)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(fraction.coerceIn(0.005f, 1f))
+                    .fillMaxHeight()
+                    .clip(CircleShape)
+                    .background(Color.White),
+            )
         }
     }
 }
