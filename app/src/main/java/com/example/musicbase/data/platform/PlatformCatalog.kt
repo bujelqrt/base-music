@@ -134,7 +134,8 @@ object TrackMatcher {
         val primary = targetArtist
             .split(',', '&', '/')
             .firstOrNull()
-            ?.substringBefore(" feat", ignoreCase = true)
+            ?.substringBefore(" feat")
+            ?.substringBefore(" Feat")
             ?.trim()
             .orEmpty()
         if (primary.isBlank()) return 0.5

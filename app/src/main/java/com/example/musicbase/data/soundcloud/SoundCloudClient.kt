@@ -77,8 +77,9 @@ class SoundCloudClient(
             val detail = parseJson(requireOk(get(detailEndpoint), "detail track SoundCloud"))
 
             val trackAuth = detail.optString("track_authorization").trim()
-            val transcoding = pickTranscoding(detail.optJSONArray("media")?.optJSONArray("transcodings"))
-                ?: throw SoundCloudException("Track SoundCloud ini tidak menyediakan audio progresif")
+            val transcoding = pickTranscoding(
+                detail.optJSONObject("media")?.optJSONArray("transcodings"),
+            ) ?: throw SoundCloudException("Track SoundCloud ini tidak menyediakan audio yang bisa diputar")
 
             val streamUrl = resolveTranscodingUrl(transcoding.url, clientId, trackAuth)
             val artist = detail
