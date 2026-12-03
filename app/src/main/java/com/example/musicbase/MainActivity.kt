@@ -34,6 +34,7 @@ class MainActivity : ComponentActivity() {
                         audioSettingsStore = app.container.audioSettingsStore,
                         offlineDownloadStore = app.container.offlineDownloadStore,
                         lyricsClient = app.container.lyricsClient,
+                        platformCatalog = app.container.platformCatalog,
                     ),
                 )
                 MusicApp(viewModel = playerViewModel)

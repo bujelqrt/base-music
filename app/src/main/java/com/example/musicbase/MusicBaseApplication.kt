@@ -5,6 +5,7 @@ import android.content.Context
 import com.example.musicbase.data.library.UserLibraryStore
 import com.example.musicbase.data.lyrics.LyricsClient
 import com.example.musicbase.data.offline.OfflineDownloadStore
+import com.example.musicbase.data.platform.SpotifySoundCloudCatalog
 import com.example.musicbase.data.settings.AudioSettingsStore
 import com.example.musicbase.data.stats.ListeningStatsStore
 import com.example.musicbase.data.youtube.HomeFeedCacheStore
@@ -18,6 +19,7 @@ class AppContainer(context: Context) {
     val audioSettingsStore: AudioSettingsStore = AudioSettingsStore(context.applicationContext)
     val offlineDownloadStore: OfflineDownloadStore = OfflineDownloadStore(context.applicationContext)
     val lyricsClient: LyricsClient = LyricsClient()
+    val platformCatalog: SpotifySoundCloudCatalog = SpotifySoundCloudCatalog()
 }
 
 class MusicBaseApplication : Application() {

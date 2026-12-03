@@ -175,24 +175,47 @@ class OfflineDownloadStore(context: Context) {
                     chunkSizeBytes = CHUNK_SIZE_BYTES,
                 ) ?: break
                 val (start, end) = range
-                val reqUrl = if (config.useQueryRange) {
-                    YouTubeRangeUtils.appendQueryRange(baseUrl, start, end)
-                } else {
-                    baseUrl
+                var chosenConn: HttpURLConnection? = null
+                var chosenUrl = baseUrl
+                var chosenCode = 0
+                var usedQueryMode = config.useQueryRange
+
+                // Sebagian URL googlevideo menolak satu mode range (403). Coba mode lainnya
+                // sebelum menyatakan unduhan gagal, supaya URL yang masih valid tetap terpakai.
+                for (mode in listOf(config.useQueryRange, !config.useQueryRange).distinct()) {
+                    val attemptUrl = if (mode) {
+                        YouTubeRangeUtils.appendQueryRange(baseUrl, start, end)
+                    } else {
+                        baseUrl
+                    }
+                    val (candidate, resolvedUrl) = openWithRedirects(
+                        initialUrl = attemptUrl,
+                        config = config,
+                        rangeHeader = if (mode) null else "bytes=$start-$end",
+                    )
+                    val candidateCode = candidate.responseCode
+                    if (candidateCode in 200..299 || candidateCode == 416) {
+                        chosenConn = candidate
+                        chosenUrl = resolvedUrl
+                        chosenCode = candidateCode
+                        usedQueryMode = mode
+                        break
+                    }
+                    candidate.disconnect()
+                    chosenCode = candidateCode
                 }
-                val (conn, finalUrl) = openWithRedirects(
-                    initialUrl = reqUrl,
-                    config = config,
-                    rangeHeader = if (config.useQueryRange) null else "bytes=$start-$end",
-                )
-                if (!config.useQueryRange) {
-                    baseUrl = finalUrl
+                val conn = chosenConn ?: throw IOException("Unduh gagal: HTTP $chosenCode")
+                if (!usedQueryMode) {
+                    baseUrl = chosenUrl
                 }
                 try {
-                    val code = conn.responseCode
+                    val code = chosenCode
                     if (code == 416) break
                     if (code !in 200..299) {
                         throw IOException("Unduh gagal: HTTP $code")
+                    }
+                    if (code == 200 && start > 0L) {
+                        throw IOException("Server mengabaikan Range (HTTP 200)")
                     }
                     if (code == 206) {
                         val parsedTotal = YouTubeRangeUtils.parseContentRangeTotalLength(
@@ -211,7 +234,7 @@ class OfflineDownloadStore(context: Context) {
                         }
                     }
                     if (chunkBytes == 0L) break
-                    if (!config.useQueryRange && code == 200) {
+                    if (code == 200) {
                         // Server sent full body in one response
                         break
                     }

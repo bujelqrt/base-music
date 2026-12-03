@@ -93,6 +93,7 @@ import com.example.musicbase.R
 import com.example.musicbase.data.library.SavedTrack
 import com.example.musicbase.data.lyrics.LyricsParser
 import com.example.musicbase.data.offline.DownloadedTrack
+import com.example.musicbase.data.platform.PlatformTrack
 import com.example.musicbase.data.youtube.YouTubeHomeSection
 import com.example.musicbase.data.youtube.YouTubeMusicParser
 import com.example.musicbase.data.youtube.YouTubeSearchItem
@@ -150,6 +151,7 @@ fun LibraryScreen(
     onSearchCatalog: (String) -> Unit,
     onClearSearch: () -> Unit,
     onYouTubeItemClick: (YouTubeSearchItem) -> Unit,
+    onPlatformTrackClick: (PlatformTrack) -> Unit,
     onPlaySearchHistoryTrack: (SavedTrack) -> Unit,
     onRemoveSearchHistoryItem: (String) -> Unit,
     onClearSearchHistory: () -> Unit,
@@ -347,6 +349,7 @@ fun LibraryScreen(
                         onOpenSettings = onOpenSettings,
                         uiState = uiState,
                         onYouTubeItemClick = onYouTubeItemClick,
+                        onPlatformTrackClick = onPlatformTrackClick,
                         onPlaySearchHistoryTrack = onPlaySearchHistoryTrack,
                         onRemoveSearchHistoryItem = onRemoveSearchHistoryItem,
                         onClearSearchHistory = onClearSearchHistory,
@@ -1280,6 +1283,73 @@ private fun SpotifySearchTrackRow(
 }
 
 @Composable
+private fun PlatformTrackRow(
+    title: String,
+    artist: String,
+    thumbnailUrl: String,
+    durationMs: Long,
+    isResolving: Boolean,
+    onClick: () -> Unit,
+) {
+    val cleanTitle = remember(title, artist) {
+        cleanHomeDisplayTitle(title, artist)
+    }
+    val durationText = remember(durationMs) {
+        YouTubeMusicParser.formatSecondsDuration(durationMs / 1000L)
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 62.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ArtworkImage(
+            uri = Uri.parse(thumbnailUrl),
+            contentDescription = cleanTitle,
+            cornerRadius = 6.dp,
+            placeholderIconSize = 22.dp,
+            modifier = Modifier.size(48.dp),
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = cleanTitle,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = if (durationText.isNotBlank()) "$artist \u2022 $durationText" else artist,
+                fontSize = 13.sp,
+                color = Color.White.copy(alpha = 0.60f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(modifier = Modifier.width(10.dp))
+        if (isResolving) {
+            CircularProgressIndicator(
+                color = MaterialTheme.colorScheme.primary,
+                strokeWidth = 2.dp,
+                modifier = Modifier.size(22.dp),
+            )
+        } else {
+            Icon(
+                painter = painterResource(R.drawable.ic_play),
+                contentDescription = stringResource(R.string.cd_play_platform_track),
+                tint = Color.White.copy(alpha = 0.80f),
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
+@Composable
 private fun SpotifySuggestionRow(
     query: String,
     suggestion: String,
@@ -1357,6 +1427,7 @@ private fun SearchTabContent(
     onOpenSettings: () -> Unit,
     uiState: PlayerUiState,
     onYouTubeItemClick: (YouTubeSearchItem) -> Unit,
+    onPlatformTrackClick: (PlatformTrack) -> Unit,
     onPlaySearchHistoryTrack: (SavedTrack) -> Unit,
     onRemoveSearchHistoryItem: (String) -> Unit,
     onClearSearchHistory: () -> Unit,
@@ -1669,7 +1740,10 @@ private fun SearchTabContent(
                     )
                 }
 
-                val hasLiveContent = uiState.searchSuggestions.isNotEmpty() || uiState.searchResults.isNotEmpty()
+                val hasLiveContent = uiState.searchSuggestions.isNotEmpty() ||
+                    uiState.spotifyResults.isNotEmpty() ||
+                    uiState.isSearchingSpotify ||
+                    uiState.searchResults.isNotEmpty()
                 when {
                     hasLiveContent -> {
                         LazyColumn(
@@ -1694,6 +1768,72 @@ private fun SearchTabContent(
                                 if (uiState.searchResults.isNotEmpty()) {
                                     item(key = "suggest_gap") {
                                         Spacer(modifier = Modifier.height(6.dp))
+                                    }
+                                }
+                            }
+
+                            if (uiState.spotifyResults.isNotEmpty() || uiState.isSearchingSpotify) {
+                                item(key = "spotify_header") {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = stringResource(R.string.platform_spotify_title),
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White,
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.platform_spotify_subtitle),
+                                                fontSize = 12.sp,
+                                                color = Color.White.copy(alpha = 0.55f),
+                                            )
+                                        }
+                                        if (uiState.isSearchingSpotify) {
+                                            CircularProgressIndicator(
+                                                color = MaterialTheme.colorScheme.primary,
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
+                                    }
+                                }
+
+                                items(
+                                    items = uiState.spotifyResults,
+                                    key = { item -> "spotify_${item.spotifyId}" },
+                                ) { item ->
+                                    PlatformTrackRow(
+                                        title = item.title,
+                                        artist = item.artist,
+                                        thumbnailUrl = item.thumbnailUrl,
+                                        durationMs = item.durationMs,
+                                        isResolving = uiState.resolvingVideoId == "sp:${item.spotifyId}",
+                                        onClick = {
+                                            focusManager.clearFocus()
+                                            onPlatformTrackClick(item)
+                                        },
+                                    )
+                                }
+
+                                uiState.spotifyErrorMessage?.takeIf { it.isNotBlank() }?.let { message ->
+                                    item(key = "spotify_error") {
+                                        Text(
+                                            text = message,
+                                            fontSize = 12.sp,
+                                            color = Color(0xFFFFB4AB),
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                        )
+                                    }
+                                }
+
+                                if (uiState.searchResults.isNotEmpty()) {
+                                    item(key = "spotify_gap") {
+                                        Spacer(modifier = Modifier.height(8.dp))
                                     }
                                 }
                             }

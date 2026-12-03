@@ -153,19 +153,46 @@ class YouTubeRangeHttpDataSource(
         ) ?: return false
 
         val (start, end) = range
-        val requestUrl = if (config.useQueryRange) {
-            YouTubeRangeUtils.appendQueryRange(resolvedBaseUrl, start, end)
-        } else {
-            resolvedBaseUrl
+
+        // Beberapa URL googlevideo menolak satu mode range tertentu (403). Coba mode
+        // utama, lalu mode alternatif, terakhir tanpa Range sebelum menyerah.
+        val rangeModes = buildList {
+            add(config.useQueryRange)
+            add(!config.useQueryRange)
+            add(null)
+        }.distinct()
+
+        var chosenConnection: HttpURLConnection? = null
+        var lastCode = 0
+        var usedQueryRange = config.useQueryRange
+        for (mode in rangeModes) {
+            val requestUrl = if (mode == true) {
+                YouTubeRangeUtils.appendQueryRange(resolvedBaseUrl, start, end)
+            } else {
+                resolvedBaseUrl
+            }
+            val candidate = openWithRedirects(
+                initialUrl = requestUrl,
+                config = config,
+                rangeHeader = if (mode == false) "bytes=$start-$end" else null,
+            )
+            val candidateCode = candidate.responseCode
+            if (candidateCode in 200..299 || candidateCode == 416) {
+                chosenConnection = candidate
+                lastCode = candidateCode
+                usedQueryRange = mode == true
+                break
+            }
+            candidate.disconnect()
+            lastCode = candidateCode
         }
 
-        val connection = openWithRedirects(
-            initialUrl = requestUrl,
-            config = config,
-            rangeHeader = if (config.useQueryRange) null else "bytes=$start-$end",
-        )
+        val connection = chosenConnection ?: run {
+            val mode = if (config.useQueryRange) "qrange" else "hrange"
+            throw IOException("HTTP $lastCode [${config.clientTag}/$mode]")
+        }
 
-        val responseCode = connection.responseCode
+        val responseCode = lastCode
         if (responseCode == 416) {
             val parsedTotal = YouTubeRangeUtils.parseContentRangeTotalLength(connection.getHeaderField("Content-Range"))
             if (parsedTotal != null) {
@@ -184,7 +211,7 @@ class YouTubeRangeHttpDataSource(
             throw IOException("HTTP $responseCode [${config.clientTag}/$mode]")
         }
 
-        if (config.useQueryRange) {
+        if (usedQueryRange && responseCode == 200) {
             // Query-range responses return 200 OK with only the requested slice.
             if (totalLength == C.LENGTH_UNSET.toLong()) {
                 val contentRangeTotal = YouTubeRangeUtils.parseContentRangeTotalLength(
