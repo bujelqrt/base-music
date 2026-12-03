@@ -209,6 +209,8 @@ class SpotifySoundCloudCatalog(
                     )
                 }
             for (hit in hits) {
+                // policy SNIP = preview 30 detik; jangan dipakai untuk pemutaran penuh.
+                if (hit.isPreview) continue
                 val score = TrackMatcher.score(target, hit)
                 if (score > bestScore) {
                     bestScore = score
@@ -219,7 +221,7 @@ class SpotifySoundCloudCatalog(
         }
 
         val hit = bestHit
-            ?: throw SoundCloudException("Audio SoundCloud untuk \"${track.title}\" tidak ditemukan")
+            ?: throw SoundCloudException("Audio utuh SoundCloud untuk \"${track.title}\" tidak ditemukan")
         if (bestScore < TrackMatcher.DEFAULT_THRESHOLD) {
             throw SoundCloudException("Audio SoundCloud untuk \"${track.title}\" tidak cukup cocok")
         }

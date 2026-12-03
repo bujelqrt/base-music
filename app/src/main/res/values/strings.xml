@@ -225,7 +225,6 @@
     <string name="platform_spotify_title">Spotify</string>
     <string name="platform_spotify_subtitle">Audio dari SoundCloud</string>
     <string name="platform_error_playback">Gagal memutar audio SoundCloud. Coba lagi.</string>
-    <string name="platform_error_timeout">Pencarian audio SoundCloud terlalu lama. Periksa koneksi lalu coba lagi.</string>
     <string name="platform_download_unavailable">Unduhan offline belum tersedia untuk lagu SoundCloud.</string>
     <string name="cd_play_platform_track">Putar lagu lewat SoundCloud</string>
 </resources>

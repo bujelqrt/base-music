@@ -7,6 +7,8 @@ data class SoundCloudSearchHit(
     val durationMs: Long,
     val artworkUrl: String,
     val permalinkUrl: String,
+    /** SoundCloud hanya mengizinkan preview 30 detik untuk track ini (policy SNIP). */
+    val isPreview: Boolean = false,
 )
 
 data class SoundCloudResolvedAudio(

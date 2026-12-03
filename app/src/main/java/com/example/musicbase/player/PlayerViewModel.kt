@@ -1154,6 +1154,7 @@ class PlayerViewModel(
                     onlineErrorMessage = null,
                 )
             }
+            var fallbackQuery: String? = null
             try {
                 val audio = withTimeout(PLATFORM_RESOLVE_TIMEOUT_MS) {
                     platformCatalog.resolveForPlayback(track)
@@ -1167,24 +1168,13 @@ class PlayerViewModel(
                     preserveQueue = false,
                 )
             } catch (e: TimeoutCancellationException) {
-                if (requestId == platformPlayRequestId) {
-                    _uiState.update {
-                        it.copy(
-                            onlineErrorMessage = appContext.getString(R.string.platform_error_timeout),
-                        )
-                    }
-                }
+                if (requestId == platformPlayRequestId) fallbackQuery = platformFallbackQuery(track)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (requestId == platformPlayRequestId) {
-                    _uiState.update {
-                        it.copy(
-                            onlineErrorMessage = e.message?.takeIf { msg -> msg.isNotBlank() }
-                                ?: appContext.getString(R.string.platform_error_playback),
-                        )
-                    }
-                }
+                // SoundCloud sering hanya menyediakan preview 30 detik (policy SNIP).
+                // Daripada memutar cuplikan, cari audio utuh lewat YouTube.
+                if (requestId == platformPlayRequestId) fallbackQuery = platformFallbackQuery(track)
             } finally {
                 // Spinner tidak boleh tertinggal menyala bila job dibatalkan di tengah resolusi.
                 _uiState.update { state ->
@@ -1195,7 +1185,23 @@ class PlayerViewModel(
                     }
                 }
             }
+
+            val query = fallbackQuery
+            if (query != null && requestId == platformPlayRequestId) {
+                viewModelScope.launch {
+                    delay(50)
+                    resolveAndPlayOnline(query, preserveQueue = false)
+                }
+            }
         }
+    }
+
+    private fun platformFallbackQuery(track: PlatformTrack): String? {
+        val query = listOf(track.title, track.artist)
+            .map(String::trim)
+            .filter { it.isNotEmpty() }
+            .joinToString(" ")
+        return query.ifBlank { null }
     }
 
     private fun startPlatformPlayback(

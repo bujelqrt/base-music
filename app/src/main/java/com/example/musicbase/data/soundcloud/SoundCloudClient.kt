@@ -80,6 +80,10 @@ class SoundCloudClient(
             val detailEndpoint = "$TRACK_ENDPOINT$trackId?client_id=${urlEncode(clientId)}"
             val detail = parseJson(requireOk(get(detailEndpoint), "detail track SoundCloud"))
 
+            if (detail.optString("policy").equals("SNIP", ignoreCase = true)) {
+                throw SoundCloudException("Track SoundCloud ini hanya tersedia sebagai preview 30 detik")
+            }
+
             val trackAuth = detail.optString("track_authorization").trim()
             val transcoding = pickTranscoding(
                 detail.optJSONObject("media")?.optJSONArray("transcodings"),
@@ -113,6 +117,9 @@ class SoundCloudClient(
         if (trackId <= 0L) return null
         if (item.optString("access").equals("blocked", ignoreCase = true)) return null
         if (item.has("streamable") && !item.optBoolean("streamable", true)) return null
+        val policy = item.optString("policy").trim()
+        if (policy.equals("BLOCK", ignoreCase = true)) return null
+        val isPreview = policy.equals("SNIP", ignoreCase = true)
 
         val title = item.optString("title").trim()
         if (title.isEmpty()) return null
@@ -131,6 +138,7 @@ class SoundCloudClient(
             durationMs = item.optLong("duration", 0L).coerceAtLeast(0L),
             artworkUrl = artworkUrl(item),
             permalinkUrl = item.optString("permalink_url").trim(),
+            isPreview = isPreview,
         )
     }
 
