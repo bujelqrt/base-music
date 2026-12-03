@@ -1,6 +1,10 @@
 package com.example.musicbase.data.soundcloud
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -39,7 +43,7 @@ class SoundCloudClient(
         val body: String,
     )
 
-    private val clientIdLock = Any()
+    private val clientIdMutex = Mutex()
 
     @Volatile
     private var cachedClientId: CachedClientId? = null
@@ -228,26 +232,26 @@ class SoundCloudClient(
         return mediaUrl
     }
 
-    private fun getClientId(forceRefresh: Boolean): String {
+    private suspend fun getClientId(forceRefresh: Boolean): String {
         val cached = cachedClientId
         if (!forceRefresh && cached != null && System.currentTimeMillis() < cached.expiresAtMs) {
             return cached.value
         }
-        synchronized(clientIdLock) {
+        return clientIdMutex.withLock {
             val recheck = cachedClientId
             if (!forceRefresh && recheck != null && System.currentTimeMillis() < recheck.expiresAtMs) {
-                return recheck.value
+                return@withLock recheck.value
             }
             val discovered = discoverClientId()
             cachedClientId = CachedClientId(
                 value = discovered,
                 expiresAtMs = System.currentTimeMillis() + CLIENT_ID_TTL_MS,
             )
-            return discovered
+            discovered
         }
     }
 
-    private fun discoverClientId(): String {
+    private suspend fun discoverClientId(): String {
         val home = get(HOME_URL, referer = HOME_URL)
         if (home.code != 200) {
             throw SoundCloudException("Halaman SoundCloud membalas HTTP ${home.code}")
@@ -264,18 +268,25 @@ class SoundCloudClient(
             throw SoundCloudException("Bundle JavaScript SoundCloud tidak ditemukan")
         }
 
-        for (batch in assets.chunked(ASSET_SCAN_BATCH)) {
-            for (assetUrl in batch) {
-                val asset = runCatching { get(assetUrl, referer = HOME_URL) }.getOrNull() ?: continue
-                if (asset.code != 200) continue
-                val match = CLIENT_ID_REGEX.find(asset.body)?.groupValues?.getOrNull(1)
-                if (!match.isNullOrBlank()) return match
+        // Ambil seluruh kandidat bundle secara paralel: satu aset yang lambat tidak
+        // menahan aset lain, sehingga pencarian client_id tidak menggantung lama.
+        val responses = coroutineScope {
+            assets.map { assetUrl ->
+                async(Dispatchers.IO) {
+                    runCatching { get(assetUrl, referer = HOME_URL) }.getOrNull()
+                }
             }
+        }
+        for (response in responses) {
+            val asset = response.await() ?: continue
+            if (asset.code != 200) continue
+            val match = CLIENT_ID_REGEX.find(asset.body)?.groupValues?.getOrNull(1)
+            if (!match.isNullOrBlank()) return match
         }
         throw SoundCloudException("client_id SoundCloud tidak ditemukan")
     }
 
-    private fun <T> withClientIdRetry(block: (String) -> T): T {
+    private suspend fun <T> withClientIdRetry(block: suspend (String) -> T): T {
         var lastError: Exception? = null
         repeat(MAX_CLIENT_ID_ATTEMPTS) { attempt ->
             val clientId = try {
@@ -340,12 +351,11 @@ class SoundCloudClient(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
 
-        private const val DEFAULT_TIMEOUT_MS = 20_000
+        private const val DEFAULT_TIMEOUT_MS = 10_000
         private const val DEFAULT_SEARCH_LIMIT = 8
         private const val MAX_SEARCH_LIMIT = 15
         private const val CLIENT_ID_TTL_MS = 6 * 60 * 60 * 1000L
         private const val MAX_ASSETS_TO_SCAN = 12
-        private const val ASSET_SCAN_BATCH = 4
         private const val MAX_CLIENT_ID_ATTEMPTS = 2
 
         private const val HOME_URL = "https://soundcloud.com/"

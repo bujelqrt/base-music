@@ -52,6 +52,7 @@ import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -59,6 +60,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 
 data class QueueToastEvent(
     val id: Long,
@@ -142,6 +144,7 @@ class PlayerViewModel(
     private var searchSuggestJob: Job? = null
     private var searchCatalogJob: Job? = null
     private var spotifySearchJob: Job? = null
+    private var platformPlayRequestId = 0L
     private var searchOnlineJob: Job? = null
     private var autoAdvanceJob: Job? = null
     private var downloadJob: Job? = null
@@ -1141,16 +1144,21 @@ class PlayerViewModel(
         autoAdvanceJob?.cancel()
         searchOnlineJob?.cancel()
         lastAutoEndedTrackId = null
+        val requestId = ++platformPlayRequestId
+        val resolvingId = "sp:${track.spotifyId}"
         searchOnlineJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isSearchingOnline = true,
-                    resolvingVideoId = "sp:${track.spotifyId}",
+                    resolvingVideoId = resolvingId,
                     onlineErrorMessage = null,
                 )
             }
             try {
-                val audio = platformCatalog.resolveForPlayback(track)
+                val audio = withTimeout(PLATFORM_RESOLVE_TIMEOUT_MS) {
+                    platformCatalog.resolveForPlayback(track)
+                }
+                if (requestId != platformPlayRequestId) return@launch
                 startPlatformPlayback(
                     audio = audio,
                     title = track.title,
@@ -1158,16 +1166,33 @@ class PlayerViewModel(
                     fallbackArtwork = track.thumbnailUrl,
                     preserveQueue = false,
                 )
+            } catch (e: TimeoutCancellationException) {
+                if (requestId == platformPlayRequestId) {
+                    _uiState.update {
+                        it.copy(
+                            onlineErrorMessage = appContext.getString(R.string.platform_error_timeout),
+                        )
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        isSearchingOnline = false,
-                        resolvingVideoId = null,
-                        onlineErrorMessage = e.message?.takeIf { msg -> msg.isNotBlank() }
-                            ?: appContext.getString(R.string.platform_error_playback),
-                    )
+                if (requestId == platformPlayRequestId) {
+                    _uiState.update {
+                        it.copy(
+                            onlineErrorMessage = e.message?.takeIf { msg -> msg.isNotBlank() }
+                                ?: appContext.getString(R.string.platform_error_playback),
+                        )
+                    }
+                }
+            } finally {
+                // Spinner tidak boleh tertinggal menyala bila job dibatalkan di tengah resolusi.
+                _uiState.update { state ->
+                    if (state.resolvingVideoId == resolvingId) {
+                        state.copy(isSearchingOnline = false, resolvingVideoId = null)
+                    } else {
+                        state
+                    }
                 }
             }
         }
@@ -1995,6 +2020,7 @@ class PlayerViewModel(
 
     companion object {
         private const val SOUNDCLOUD_ID_PREFIX = "sc:"
+        private const val PLATFORM_RESOLVE_TIMEOUT_MS = 45_000L
         private const val MAX_STREAM_REFRESH_ATTEMPTS = 1
         private const val DOWNLOAD_ATTEMPTS = 2
         private const val DOWNLOAD_RETRY_DELAY_MS = 600L
