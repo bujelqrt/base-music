@@ -25,7 +25,7 @@ import javax.crypto.spec.SecretKeySpec
  * 3. Panggil GraphQL `searchDesktop` di `api-partner.spotify.com` memakai persisted
  *    query hash yang di-discover dari bundle web player (dengan hash cadangan).
  *
- * Hanya metadata yang diambil; pemutaran audio dilakukan lewat SoundCloud.
+ * Hanya metadata yang diambil; pemutaran audio dilakukan lewat YouTube Music.
  */
 class SpotifyClient(
     private val timeoutMs: Int = DEFAULT_TIMEOUT_MS,

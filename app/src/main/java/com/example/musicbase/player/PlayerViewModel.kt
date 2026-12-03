@@ -10,7 +10,6 @@ import androidx.lifecycle.viewModelScope
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
-import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
@@ -28,9 +27,8 @@ import com.example.musicbase.data.lyrics.LyricsParser
 import com.example.musicbase.data.lyrics.TrackLyrics
 import com.example.musicbase.data.offline.DownloadedTrack
 import com.example.musicbase.data.offline.OfflineDownloadStore
-import com.example.musicbase.data.platform.PlatformAudio
 import com.example.musicbase.data.platform.PlatformTrack
-import com.example.musicbase.data.platform.SpotifySoundCloudCatalog
+import com.example.musicbase.data.platform.SpotifyCatalog
 import com.example.musicbase.data.settings.AudioPreferences
 import com.example.musicbase.data.settings.AudioQuality
 import com.example.musicbase.data.settings.AudioQualitySelector
@@ -52,7 +50,6 @@ import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -60,7 +57,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeout
 
 data class QueueToastEvent(
     val id: Long,
@@ -121,7 +117,7 @@ class PlayerViewModel(
     private val audioSettingsStore: AudioSettingsStore,
     private val offlineDownloadStore: OfflineDownloadStore,
     private val lyricsClient: LyricsClient,
-    private val platformCatalog: SpotifySoundCloudCatalog,
+    private val platformCatalog: SpotifyCatalog,
 ) : ViewModel() {
 
     private var defaultHomeCache: List<YouTubeHomeSection> =
@@ -144,7 +140,6 @@ class PlayerViewModel(
     private var searchSuggestJob: Job? = null
     private var searchCatalogJob: Job? = null
     private var spotifySearchJob: Job? = null
-    private var platformPlayRequestId = 0L
     private var searchOnlineJob: Job? = null
     private var autoAdvanceJob: Job? = null
     private var downloadJob: Job? = null
@@ -165,7 +160,6 @@ class PlayerViewModel(
     private val savedTrackById = HashMap<Long, SavedTrack>()
     private val fallbackStreamsByTrackId = HashMap<Long, List<YouTubeAudioStream>>()
     private val streamAttemptByTrackId = HashMap<Long, Int>()
-    private val streamMimeByTrackId = HashMap<Long, String>()
     private val streamRefreshAttemptsByTrackId = HashMap<Long, Int>()
     private var streamRefreshJob: Job? = null
     private val lyricsOffsetByTrackId = HashMap<Long, Long>()
@@ -218,12 +212,9 @@ class PlayerViewModel(
             if (activeTrack != null) {
                 val savedVideoId = savedTrackById[activeTrack.id]?.videoId
                 val attempts = streamRefreshAttemptsByTrackId[activeTrack.id] ?: 0
-                val isSoundCloud = savedVideoId?.startsWith("sc:") == true
-
                 // URL googlevideo bisa kedaluwarsa/ditolak di tengah lagu. Resolve ulang
                 // sekali dan lanjutkan dari posisi terakhir, bukan mengulang dari 0 detik.
-                if (!isSoundCloud &&
-                    !savedVideoId.isNullOrBlank() &&
+                if (!savedVideoId.isNullOrBlank() &&
                     attempts < MAX_STREAM_REFRESH_ATTEMPTS &&
                     streamRefreshJob?.isActive != true
                 ) {
@@ -312,12 +303,6 @@ class PlayerViewModel(
 
     fun downloadCurrentTrack() {
         val saved = _uiState.value.currentSavedTrack ?: return
-        if (saved.videoId.startsWith("sc:")) {
-            _uiState.update {
-                it.copy(onlineErrorMessage = appContext.getString(R.string.platform_download_unavailable))
-            }
-            return
-        }
         if (_uiState.value.downloadingVideoId != null) return
         if (_uiState.value.downloadedTracks.any { it.videoId == saved.videoId }) return
 
@@ -1141,155 +1126,14 @@ class PlayerViewModel(
 
     fun playPlatformTrack(track: PlatformTrack) {
         if (track.spotifyId.isBlank()) return
-        autoAdvanceJob?.cancel()
-        searchOnlineJob?.cancel()
-        lastAutoEndedTrackId = null
-        val requestId = ++platformPlayRequestId
-        val resolvingId = "sp:${track.spotifyId}"
-        searchOnlineJob = viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    isSearchingOnline = true,
-                    resolvingVideoId = resolvingId,
-                    onlineErrorMessage = null,
-                )
-            }
-            var fallbackQuery: String? = null
-            try {
-                val audio = withTimeout(PLATFORM_RESOLVE_TIMEOUT_MS) {
-                    platformCatalog.resolveForPlayback(track)
-                }
-                if (requestId != platformPlayRequestId) return@launch
-                startPlatformPlayback(
-                    audio = audio,
-                    title = track.title,
-                    artist = track.artist,
-                    fallbackArtwork = track.thumbnailUrl,
-                    preserveQueue = false,
-                )
-            } catch (e: TimeoutCancellationException) {
-                if (requestId == platformPlayRequestId) fallbackQuery = platformFallbackQuery(track)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // SoundCloud sering hanya menyediakan preview 30 detik (policy SNIP).
-                // Daripada memutar cuplikan, cari audio utuh lewat YouTube.
-                if (requestId == platformPlayRequestId) fallbackQuery = platformFallbackQuery(track)
-            } finally {
-                // Spinner tidak boleh tertinggal menyala bila job dibatalkan di tengah resolusi.
-                _uiState.update { state ->
-                    if (state.resolvingVideoId == resolvingId) {
-                        state.copy(isSearchingOnline = false, resolvingVideoId = null)
-                    } else {
-                        state
-                    }
-                }
-            }
-
-            val query = fallbackQuery
-            if (query != null && requestId == platformPlayRequestId) {
-                viewModelScope.launch {
-                    delay(50)
-                    resolveAndPlayOnline(query, preserveQueue = false)
-                }
-            }
-        }
-    }
-
-    private fun platformFallbackQuery(track: PlatformTrack): String? {
         val query = listOf(track.title, track.artist)
             .map(String::trim)
             .filter { it.isNotEmpty() }
             .joinToString(" ")
-        return query.ifBlank { null }
-    }
+        if (query.isBlank()) return
 
-    private fun startPlatformPlayback(
-        audio: PlatformAudio,
-        title: String,
-        artist: String,
-        fallbackArtwork: String,
-        preserveQueue: Boolean,
-    ) {
-        val now = System.currentTimeMillis()
-        val videoId = "sc:${audio.soundCloudId}"
-        val trackId = YouTubeMusicParser.toStableNegativeTrackId(videoId)
-        val displayTitle = title.ifBlank { audio.title }
-        val displayArtist = artist.ifBlank { audio.artist }
-        val artworkUrl = audio.artworkUrl.ifBlank { fallbackArtwork }
-        val durationSec = if (audio.durationMs > 0L) {
-            audio.durationMs / 1000L
-        } else {
-            0L
-        }
-
-        val savedTrack = SavedTrack(
-            videoId = videoId,
-            title = displayTitle,
-            artist = displayArtist,
-            durationSec = durationSec,
-            thumbnailUrl = artworkUrl,
-            addedAtMs = now,
-        )
-        savedTrackById[trackId] = savedTrack
-        fallbackStreamsByTrackId.remove(trackId)
-        streamAttemptByTrackId[trackId] = 0
-        streamRefreshAttemptsByTrackId[trackId] = 0
-        playedVideoIds.add(videoId)
-        if (audio.isHls) {
-            streamMimeByTrackId[trackId] = MimeTypes.APPLICATION_M3U8
-        } else {
-            streamMimeByTrackId.remove(trackId)
-        }
-
-        val track = Track(
-            id = trackId,
-            title = displayTitle,
-            artist = displayArtist,
-            album = "SoundCloud",
-            durationMs = audio.durationMs,
-            uri = Uri.parse(audio.streamUrl),
-            artworkUri = artworkUrl.takeIf { it.isNotBlank() }?.let(Uri::parse),
-        )
-
-        if (!preserveQueue || playbackQueue.isEmpty()) {
-            seedPlaybackQueue(listOf(savedTrack.toQueueEntry()), activeVideoId = videoId)
-        }
-
-        _uiState.update { state ->
-            state.copy(
-                onlineTracks = listOf(track) + state.onlineTracks.filter { it.id != trackId },
-                onlineQualityByTrackId = state.onlineQualityByTrackId + (trackId to audio.quality),
-                currentSavedTrack = savedTrack,
-                isCurrentTrackLiked = state.likedTracks.any { it.videoId == videoId },
-                isSearchingOnline = false,
-                resolvingVideoId = null,
-                onlineErrorMessage = null,
-            )
-        }
-
-        persistLibrary { snapshot ->
-            snapshot.copy(
-                recentTracks = UserLibraryLogic.recordRecent(snapshot.recentTracks, savedTrack, now),
-            )
-        }
-
-        val (cleanTitle, cleanArtist) = LyricsParser.cleanQueryMetadata(displayTitle, displayArtist)
-        val currentHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        val nextStats = ListeningStatsLogic.recordPlay(
-            snapshot = _uiState.value.listeningStats,
-            videoId = videoId,
-            title = cleanTitle.ifBlank { displayTitle },
-            artist = cleanArtist.ifBlank { displayArtist },
-            thumbnailUrl = artworkUrl,
-            durationMs = audio.durationMs,
-            nowMs = now,
-            isNightHour = VinylMilestoneLogic.isNightHour(currentHour),
-        )
-        _uiState.update { it.copy(listeningStats = nextStats) }
-        viewModelScope.launch { listeningStatsStore.save(nextStats) }
-
-        playOnlineFromList(0)
+        // Spotify hanya katalog metadata; audio dicari dan diputar lewat YouTube Music.
+        resolveAndPlayOnline(query, preserveQueue = false)
     }
 
     fun resolveAndPlayOnline(
@@ -1317,26 +1161,6 @@ class PlayerViewModel(
                 )
             }
             try {
-                val platformTarget = (targetVideoId ?: trimmed).trim()
-                val soundCloudId = platformTarget
-                    .takeIf { it.startsWith(SOUNDCLOUD_ID_PREFIX) }
-                    ?.removePrefix(SOUNDCLOUD_ID_PREFIX)
-                    ?.toLongOrNull()
-                if (soundCloudId != null) {
-                    val audio = platformCatalog.resolveSoundCloudAudio(soundCloudId)
-                    val savedMeta = savedTrackById[
-                        YouTubeMusicParser.toStableNegativeTrackId("$SOUNDCLOUD_ID_PREFIX$soundCloudId")
-                    ]
-                    startPlatformPlayback(
-                        audio = audio,
-                        title = savedMeta?.title.orEmpty(),
-                        artist = savedMeta?.artist.orEmpty(),
-                        fallbackArtwork = savedMeta?.thumbnailUrl.orEmpty(),
-                        preserveQueue = preserveQueue,
-                    )
-                    return@launch
-                }
-
                 val now = System.currentTimeMillis()
                 val directVideoId = targetVideoId ?: YouTubeMusicParser.extractVideoId(trimmed)
                 val localAudioFile = directVideoId?.let { offlineDownloadStore.getLocalAudioFile(it) }
@@ -1763,9 +1587,6 @@ class PlayerViewModel(
                     .setArtworkUri(activeTrack.artworkUri)
                     .build(),
             )
-        streamMimeByTrackId[activeTrack.id]?.let { mime ->
-            mediaItemBuilder.setMimeType(mime)
-        }
         val mediaItem = mediaItemBuilder.build()
 
         mediaController.repeatMode = if (appRepeatMode == Player.REPEAT_MODE_ONE) {
@@ -2025,8 +1846,6 @@ class PlayerViewModel(
     }
 
     companion object {
-        private const val SOUNDCLOUD_ID_PREFIX = "sc:"
-        private const val PLATFORM_RESOLVE_TIMEOUT_MS = 45_000L
         private const val MAX_STREAM_REFRESH_ATTEMPTS = 1
         private const val DOWNLOAD_ATTEMPTS = 2
         private const val DOWNLOAD_RETRY_DELAY_MS = 600L
@@ -2042,7 +1861,7 @@ class PlayerViewModel(
             audioSettingsStore: AudioSettingsStore,
             offlineDownloadStore: OfflineDownloadStore,
             lyricsClient: LyricsClient,
-            platformCatalog: SpotifySoundCloudCatalog,
+            platformCatalog: SpotifyCatalog,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {

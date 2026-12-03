@@ -2,7 +2,7 @@ package com.example.musicbase.data.spotify
 
 /**
  * Metadata hasil pencarian Spotify. Audio tidak diambil dari Spotify; field ini
- * hanya dipakai sebagai katalog untuk dicocokkan ke track SoundCloud.
+ * hanya dipakai sebagai katalog metadata; audio diputar lewat YouTube Music.
  */
 data class SpotifyTrack(
     val id: String,

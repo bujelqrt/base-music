@@ -807,33 +807,31 @@ fun NowPlayingScreen(
                             modifier = Modifier.size(20.dp),
                         )
                     }
-                    if (uiState.currentSavedTrack?.videoId?.startsWith("sc:") != true) {
-                        IconButton(
-                            onClick = { if (!isDownloaded && !isDownloading) onDownloadCurrentTrack() },
-                            modifier = Modifier.size(40.dp),
-                        ) {
-                            if (isDownloading) {
-                                CircularProgressIndicator(
-                                    color = MaterialTheme.colorScheme.primary,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            } else {
-                                Icon(
-                                    painter = painterResource(
-                                        if (isDownloaded) R.drawable.ic_download_done else R.drawable.ic_download,
-                                    ),
-                                    contentDescription = stringResource(
-                                        if (isDownloaded) R.string.cd_downloaded_track else R.string.cd_download_track,
-                                    ),
-                                    tint = if (isDownloaded) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        Color.White.copy(alpha = 0.84f)
-                                    },
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
+                    IconButton(
+                        onClick = { if (!isDownloaded && !isDownloading) onDownloadCurrentTrack() },
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        if (isDownloading) {
+                            CircularProgressIndicator(
+                                color = MaterialTheme.colorScheme.primary,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        } else {
+                            Icon(
+                                painter = painterResource(
+                                    if (isDownloaded) R.drawable.ic_download_done else R.drawable.ic_download,
+                                ),
+                                contentDescription = stringResource(
+                                    if (isDownloaded) R.string.cd_downloaded_track else R.string.cd_download_track,
+                                ),
+                                tint = if (isDownloaded) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    Color.White.copy(alpha = 0.84f)
+                                },
+                                modifier = Modifier.size(20.dp),
+                            )
                         }
                     }
                     IconButton(

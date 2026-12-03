@@ -31,19 +31,6 @@ object YouTubeStreamHeaderRegistry {
     private val byUrl = ConcurrentHashMap<String, YouTubeStreamRequestConfig>()
     private val fallbackConfig = AtomicReference(defaultConfig)
 
-    /** Header khusus domain SoundCloud, termasuk segmen HLS yang host-nya berbeda dari playlist. */
-    private val soundCloudConfig = YouTubeStreamRequestConfig(
-        headers = mapOf(
-            "User-Agent" to
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
-                "(KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
-            "Accept" to "*/*",
-            "Referer" to "https://soundcloud.com/",
-        ),
-        clientTag = "SOUNDCLOUD",
-        probeSucceeded = true,
-    )
-
     fun buildHeaders(
         userAgent: String,
         sendWebHeaders: Boolean,
@@ -69,13 +56,6 @@ object YouTubeStreamHeaderRegistry {
     }
 
     fun configFor(url: String): YouTubeStreamRequestConfig {
-        val lower = url.lowercase()
-        if (lower.contains("soundcloud.com") ||
-            lower.contains("sndcdn.com") ||
-            lower.contains("soundcloud.cloud")
-        ) {
-            return soundCloudConfig
-        }
         return byUrl[url] ?: fallbackConfig.get()
     }
 }
