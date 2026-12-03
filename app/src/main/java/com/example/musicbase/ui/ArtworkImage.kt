@@ -77,7 +77,7 @@ fun rememberArtworkDominantColor(
             return@produceState
         }
         val bitmap = ArtworkBitmapCache.get(uriKey)
-            ?: loadBitmapSafe(context.applicationContext, uri, uriKey)
+            ?: loadBitmapSafe(context.applicationContext, listOf(uri), uriKey)
         if (bitmap != null) {
             val argb = withContext(Dispatchers.Default) { extractAtmosphericArgb(bitmap) }
             ArtworkBitmapCache.putColor(uriKey, argb)
@@ -140,6 +140,17 @@ private fun extractAtmosphericArgb(bitmap: Bitmap): Int {
     return android.graphics.Color.HSVToColor(hsv)
 }
 
+private val YOUTUBE_THUMB_HOST_REGEX = Regex(
+    """^https?://(?:i\d*\.ytimg\.com|img\.youtube\.com)/(?:vi|vi_webp)/([A-Za-z0-9_-]{11})/""",
+)
+
+fun youTubeMaxResArtworkUri(uri: Uri?): Uri? {
+    val raw = uri?.toString()?.trim().orEmpty()
+    if (raw.isEmpty()) return null
+    val match = YOUTUBE_THUMB_HOST_REGEX.find(raw) ?: return null
+    return Uri.parse("https://i.ytimg.com/vi/${match.groupValues[1]}/maxresdefault.jpg")
+}
+
 @Composable
 fun ArtworkImage(
     uri: Uri?,
@@ -149,25 +160,33 @@ fun ArtworkImage(
     placeholderIconSize: Dp = 24.dp,
     contentScale: ContentScale = ContentScale.Crop,
     maxDimensionPx: Int = 512,
+    fallbackUri: Uri? = null,
 ) {
     val context = LocalContext.current
     val uriKey = uri?.toString()?.takeIf { it.isNotBlank() }
+    val fallbackKey = fallbackUri?.toString()?.takeIf { it.isNotBlank() && it != uriKey }
 
     val imageBitmap by produceState<ImageBitmap?>(
-        initialValue = uriKey?.let { ArtworkBitmapCache.get(it)?.asImageBitmap() },
+        initialValue = (
+            uriKey?.let { ArtworkBitmapCache.get(it) }
+                ?: fallbackKey?.let { ArtworkBitmapCache.get(it) }
+            )?.asImageBitmap(),
         key1 = uriKey,
         key2 = maxDimensionPx,
+        key3 = fallbackKey,
     ) {
         if (uri == null || uriKey == null) {
             value = null
             return@produceState
         }
         val cached = ArtworkBitmapCache.get(uriKey)
+            ?: fallbackKey?.let { ArtworkBitmapCache.get(it) }
         if (cached != null && maxOf(cached.width, cached.height) >= minOf(maxDimensionPx, 512)) {
             value = cached.asImageBitmap()
             return@produceState
         }
-        val loaded = loadBitmapSafe(context.applicationContext, uri, uriKey, maxDimensionPx)
+        val candidates = listOfNotNull(uri, fallbackUri).distinctBy { it.toString() }
+        val loaded = loadBitmapSafe(context.applicationContext, candidates, uriKey, maxDimensionPx)
         value = loaded?.asImageBitmap()
     }
 
@@ -202,20 +221,23 @@ fun ArtworkImage(
 
 private suspend fun loadBitmapSafe(
     context: Context,
-    uri: Uri,
+    uris: List<Uri>,
     cacheKey: String,
     maxDimensionPx: Int = 512,
 ): Bitmap? = withContext(Dispatchers.IO) {
     try {
-        val bytes = when (uri.scheme?.lowercase()) {
-            "https", "http" -> downloadImageBytes(cacheKey)
-            "content", "file" -> context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            else -> null
-        } ?: return@withContext null
+        for (uri in uris) {
+            val bytes = when (uri.scheme?.lowercase()) {
+                "https", "http" -> downloadImageBytes(uri.toString())
+                "content", "file" -> context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                else -> null
+            } ?: continue
 
-        val decoded = decodeSampledBitmap(bytes, maxDimensionPx = maxDimensionPx) ?: return@withContext null
-        ArtworkBitmapCache.put(cacheKey, decoded)
-        decoded
+            val decoded = decodeSampledBitmap(bytes, maxDimensionPx = maxDimensionPx) ?: continue
+            ArtworkBitmapCache.put(cacheKey, decoded)
+            return@withContext decoded
+        }
+        null
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {

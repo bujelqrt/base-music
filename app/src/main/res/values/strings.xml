@@ -2,6 +2,9 @@
 <resources>
     <string name="screen_library">Koleksi Kamu</string>
     <string name="screen_now_playing">Sedang Diputar</string>
+    <string name="now_playing_eyebrow">Diputar dari</string>
+    <string name="now_playing_source">YouTube Music</string>
+    <string name="now_playing_lyrics_pill">Lirik</string>
     <string name="screen_settings">Pengaturan</string>
 
     <string name="nav_home">Beranda</string>
