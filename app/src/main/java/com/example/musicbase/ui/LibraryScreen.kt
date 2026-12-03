@@ -1,10 +1,15 @@
 package com.example.musicbase.ui
 
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -92,9 +97,11 @@ import com.example.musicbase.data.youtube.YouTubeHomeSection
 import com.example.musicbase.data.youtube.YouTubeMusicParser
 import com.example.musicbase.data.youtube.YouTubeSearchItem
 import com.example.musicbase.player.PlayerUiState
+import com.example.musicbase.player.QueueEntry
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import java.util.Calendar
+import kotlinx.coroutines.delay
 
 private data class MoodChipItem(
     val id: String,
@@ -152,6 +159,8 @@ fun LibraryScreen(
     onDeletePlaylist: (String) -> Unit,
     onAddTrackToPlaylist: (playlistId: String, track: SavedTrack) -> Unit,
     onRemoveTrackFromPlaylist: (playlistId: String, videoId: String) -> Unit,
+    onAddToQueue: (QueueEntry) -> Unit,
+    onDismissQueueToast: (Long) -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
     onClearHistory: () -> Unit,
@@ -335,6 +344,7 @@ fun LibraryScreen(
                         onOpenSettings = onOpenSettings,
                         uiState = uiState,
                         onYouTubeItemClick = onYouTubeItemClick,
+                        onAddToQueue = onAddToQueue,
                         onAddTrackToPlaylist = onAddTrackToPlaylist,
                         onCreatePlaylist = onCreatePlaylist,
                     )
@@ -345,6 +355,7 @@ fun LibraryScreen(
                         onPlaySavedTrack = onPlaySavedTrack,
                         onPlayDownloadedTrack = onPlayDownloadedTrack,
                         onDeleteDownloadedTrack = onDeleteDownloadedTrack,
+                        onAddToQueue = onAddToQueue,
                         onToggleLikeTrack = onToggleLikeSavedTrack,
                         onCreatePlaylist = onCreatePlaylist,
                         onDeletePlaylist = onDeletePlaylist,
@@ -365,6 +376,7 @@ fun LibraryScreen(
                         baseBackgroundColor = backgroundColor,
                         bottomContentPadding = bottomScrollPadding,
                         onPlaySavedTrack = onPlaySavedTrack,
+                        onAddToQueue = onAddToQueue,
                         onClearHistory = onClearHistory,
                         onClearStats = onClearStats,
                         onRefreshEqualizer = onRefreshEqualizer,
@@ -399,6 +411,62 @@ fun LibraryScreen(
                         ),
                     ),
             )
+
+            // Floating toast pill when a song is swiped into the Up Next queue
+            val activeToast = uiState.queueToastEvent
+            var lastToastTitle by remember { mutableStateOf("") }
+            LaunchedEffect(activeToast?.id) {
+                if (activeToast != null) {
+                    lastToastTitle = activeToast.trackTitle
+                    delay(2_200L)
+                    onDismissQueueToast(activeToast.id)
+                }
+            }
+            val toastBottomPad = if (activeTrack != null) {
+                lerp(164.dp, 92.dp, safeMorph)
+            } else {
+                lerp(90.dp, 86.dp, safeMorph)
+            }
+            AnimatedVisibility(
+                visible = activeToast != null,
+                enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { it / 2 },
+                exit = fadeOut(tween(180)) + slideOutVertically(tween(180)) { it / 2 },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp)
+                    .padding(bottom = toastBottomPad),
+            ) {
+                val toastTitle = activeToast?.trackTitle ?: lastToastTitle
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color(0xEE181C25))
+                        .border(0.9.dp, Color(0xFF1DB954).copy(alpha = 0.65f), CircleShape)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_queue_music),
+                        contentDescription = null,
+                        tint = Color(0xFF1DB954),
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (toastTitle.isNotBlank()) {
+                            "${stringResource(R.string.queue_added_toast)} \u2022 $toastTitle"
+                        } else {
+                            stringResource(R.string.queue_added_toast)
+                        },
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
 
             // Continuous Spring Morphing Floating Liquid Glass Dock (clean: MiniPlayer + NavBar only)
             BoxWithConstraints(
@@ -1259,6 +1327,7 @@ private fun SearchTabContent(
     onOpenSettings: () -> Unit,
     uiState: PlayerUiState,
     onYouTubeItemClick: (YouTubeSearchItem) -> Unit,
+    onAddToQueue: (QueueEntry) -> Unit,
     onAddTrackToPlaylist: (playlistId: String, track: SavedTrack) -> Unit,
     onCreatePlaylist: (String) -> Unit,
 ) {
@@ -1602,25 +1671,40 @@ private fun SearchTabContent(
                                     key = { item -> "search_${item.videoId}" },
                                 ) { item ->
                                     val trackId = YouTubeMusicParser.toStableNegativeTrackId(item.videoId)
-                                    SpotifySearchTrackRow(
-                                        item = item,
-                                        isActive = uiState.currentTrack?.id == trackId,
-                                        isResolving = uiState.resolvingVideoId == item.videoId,
-                                        onClick = {
-                                            focusManager.clearFocus()
-                                            onYouTubeItemClick(item)
-                                        },
-                                        onAddClick = {
-                                            pendingPlaylistTrack = SavedTrack(
-                                                videoId = item.videoId,
-                                                title = cleanHomeDisplayTitle(item.title, item.artist),
-                                                artist = item.artist,
-                                                durationSec = item.durationSec,
-                                                thumbnailUrl = item.thumbnailUrl,
-                                                addedAtMs = System.currentTimeMillis(),
+                                    SwipeToQueueRow(
+                                        onAddToQueue = {
+                                            onAddToQueue(
+                                                QueueEntry(
+                                                    videoId = item.videoId,
+                                                    title = item.title,
+                                                    artist = item.artist,
+                                                    durationSec = item.durationSec,
+                                                    thumbnailUrl = item.thumbnailUrl,
+                                                ),
                                             )
                                         },
-                                    )
+                                        contentBackground = baseBackgroundColor,
+                                    ) {
+                                        SpotifySearchTrackRow(
+                                            item = item,
+                                            isActive = uiState.currentTrack?.id == trackId,
+                                            isResolving = uiState.resolvingVideoId == item.videoId,
+                                            onClick = {
+                                                focusManager.clearFocus()
+                                                onYouTubeItemClick(item)
+                                            },
+                                            onAddClick = {
+                                                pendingPlaylistTrack = SavedTrack(
+                                                    videoId = item.videoId,
+                                                    title = cleanHomeDisplayTitle(item.title, item.artist),
+                                                    artist = item.artist,
+                                                    durationSec = item.durationSec,
+                                                    thumbnailUrl = item.thumbnailUrl,
+                                                    addedAtMs = System.currentTimeMillis(),
+                                                )
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }

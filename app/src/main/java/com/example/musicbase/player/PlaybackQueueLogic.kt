@@ -10,8 +10,14 @@ data class QueueEntry(
     val thumbnailUrl: String = "",
 )
 
+data class EnqueueResult(
+    val queue: List<QueueEntry>,
+    val currentIndex: Int,
+    val manualQueueCount: Int,
+)
+
 /**
- * Pure-Kotlin queue navigation helpers for auto-next, shuffle, and repeat modes.
+ * Pure-Kotlin queue navigation helpers for auto-next, shuffle, repeat, and manual enqueueing.
  * Kept free of Android/Media3 imports so every edge case runs cleanly in JVM unit tests.
  */
 object PlaybackQueueLogic {
@@ -34,6 +40,85 @@ object PlaybackQueueLogic {
     }
 
     /**
+     * Inserts [entry] into the manual "Up Next" block right after [currentIndex], preserving
+     * FIFO order across consecutive swipes while avoiding duplicates in the upcoming tail.
+     */
+    fun enqueueTrack(
+        queue: List<QueueEntry>,
+        currentIndex: Int,
+        manualQueueCount: Int,
+        entry: QueueEntry,
+    ): EnqueueResult {
+        val cleanId = entry.videoId.trim()
+        if (cleanId.isEmpty()) {
+            return EnqueueResult(queue, currentIndex, manualQueueCount.coerceAtLeast(0))
+        }
+        val cleanEntry = entry.copy(videoId = cleanId)
+
+        if (queue.isEmpty()) {
+            return EnqueueResult(
+                queue = listOf(cleanEntry),
+                currentIndex = -1,
+                manualQueueCount = 1,
+            )
+        }
+
+        val safeCurrent = currentIndex.coerceIn(-1, queue.lastIndex)
+        var effectiveManual = manualQueueCount.coerceIn(0, (queue.size - 1 - safeCurrent).coerceAtLeast(0))
+        val mutable = queue.toMutableList()
+
+        // Remove any duplicate already sitting in the upcoming portion after safeCurrent
+        val existingUpcomingIdx = (safeCurrent + 1 until mutable.size)
+            .firstOrNull { mutable[it].videoId == cleanId }
+        if (existingUpcomingIdx != null) {
+            mutable.removeAt(existingUpcomingIdx)
+            if (existingUpcomingIdx <= safeCurrent + effectiveManual) {
+                effectiveManual = (effectiveManual - 1).coerceAtLeast(0)
+            }
+        }
+
+        val insertIndex = (safeCurrent + 1 + effectiveManual).coerceIn(0, mutable.size)
+        mutable.add(insertIndex, cleanEntry)
+        return EnqueueResult(
+            queue = mutable,
+            currentIndex = safeCurrent,
+            manualQueueCount = effectiveManual + 1,
+        )
+    }
+
+    /**
+     * Removes all manually queued tracks right after [currentIndex], leaving the active track
+     * and any auto-queued context tracks untouched.
+     */
+    fun clearManualQueue(
+        queue: List<QueueEntry>,
+        currentIndex: Int,
+        manualQueueCount: Int,
+    ): EnqueueResult {
+        if (queue.isEmpty() || manualQueueCount <= 0) {
+            return EnqueueResult(queue, currentIndex, 0)
+        }
+        val safeCurrent = currentIndex.coerceIn(-1, queue.lastIndex)
+        val start = safeCurrent + 1
+        val endExclusive = (start + manualQueueCount).coerceIn(start, queue.size)
+        if (start >= endExclusive) {
+            return EnqueueResult(queue, safeCurrent, 0)
+        }
+        val remaining = buildList(queue.size - (endExclusive - start)) {
+            for (i in queue.indices) {
+                if (i !in start until endExclusive) {
+                    add(queue[i])
+                }
+            }
+        }
+        return EnqueueResult(
+            queue = remaining,
+            currentIndex = if (remaining.isEmpty()) -1 else safeCurrent.coerceAtMost(remaining.lastIndex),
+            manualQueueCount = 0,
+        )
+    }
+
+    /**
      * Picks the next index in [queue] after [currentIndex].
      * Returns null when the queue is exhausted (caller should fetch related radio tracks).
      */
@@ -46,6 +131,7 @@ object PlaybackQueueLogic {
         random: Random = Random.Default,
     ): Int? {
         if (queueSize <= 0) return null
+        if (currentIndex < 0) return 0
         if (queueSize == 1) {
             return if (repeatMode == REPEAT_ALL || repeatMode == REPEAT_ONE) 0 else null
         }

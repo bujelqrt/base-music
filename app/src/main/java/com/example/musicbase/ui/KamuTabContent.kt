@@ -88,6 +88,7 @@ import com.example.musicbase.data.stats.VinylTier
 import com.example.musicbase.player.AudioSessionRegistry
 import com.example.musicbase.player.EqualizerUiState
 import com.example.musicbase.player.PlayerUiState
+import com.example.musicbase.player.QueueEntry
 import com.example.musicbase.player.formatDuration
 import java.util.Locale
 
@@ -106,6 +107,7 @@ fun KamuTabContent(
     baseBackgroundColor: Color,
     bottomContentPadding: Dp,
     onPlaySavedTrack: (SavedTrack) -> Unit,
+    onAddToQueue: (QueueEntry) -> Unit,
     onClearHistory: () -> Unit,
     onClearStats: () -> Unit,
     onRefreshEqualizer: () -> Unit,
@@ -179,6 +181,7 @@ fun KamuTabContent(
                 bottomContentPadding = bottomContentPadding,
                 onBack = { activeSubView = KamuSubView.ROOT },
                 onPlayTrack = onPlaySavedTrack,
+                onAddToQueue = onAddToQueue,
                 onClearHistory = onClearHistory,
             )
 
@@ -187,6 +190,7 @@ fun KamuTabContent(
                 bottomContentPadding = bottomContentPadding,
                 onBack = { activeSubView = KamuSubView.ROOT },
                 onPlayTrack = onPlaySavedTrack,
+                onAddToQueue = onAddToQueue,
                 onResetStats = onClearStats,
             )
 
@@ -927,6 +931,7 @@ private fun KamuHistoryView(
     bottomContentPadding: Dp,
     onBack: () -> Unit,
     onPlayTrack: (SavedTrack) -> Unit,
+    onAddToQueue: (QueueEntry) -> Unit,
     onClearHistory: () -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
@@ -956,38 +961,52 @@ private fun KamuHistoryView(
                 contentPadding = PaddingValues(bottom = bottomContentPadding),
             ) {
                 items(items = recentTracks, key = { "hist_${it.videoId}" }) { track ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onPlayTrack(track) }
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    SwipeToQueueRow(
+                        onAddToQueue = {
+                            onAddToQueue(
+                                QueueEntry(
+                                    videoId = track.videoId,
+                                    title = track.title,
+                                    artist = track.artist,
+                                    durationSec = track.durationSec,
+                                    thumbnailUrl = track.thumbnailUrl,
+                                ),
+                            )
+                        },
                     ) {
-                        ArtworkImage(
-                            uri = Uri.parse(track.thumbnailUrl),
-                            contentDescription = track.title,
-                            cornerRadius = 8.dp,
-                            placeholderIconSize = 22.dp,
-                            modifier = Modifier.size(50.dp),
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = track.title,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onPlayTrack(track) }
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ArtworkImage(
+                                uri = Uri.parse(track.thumbnailUrl),
+                                contentDescription = track.title,
+                                cornerRadius = 8.dp,
+                                placeholderIconSize = 22.dp,
+                                modifier = Modifier.size(50.dp),
                             )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = track.artist,
-                                fontSize = 13.sp,
-                                color = Color.White.copy(alpha = 0.60f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = track.title,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = track.artist,
+                                    fontSize = 13.sp,
+                                    color = Color.White.copy(alpha = 0.60f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                 }
@@ -1002,6 +1021,7 @@ private fun KamuStatsView(
     bottomContentPadding: Dp,
     onBack: () -> Unit,
     onPlayTrack: (SavedTrack) -> Unit,
+    onAddToQueue: (QueueEntry) -> Unit,
     onResetStats: () -> Unit,
 ) {
     val stats = uiState.listeningStats
@@ -1119,64 +1139,80 @@ private fun KamuStatsView(
                         )
                     }
                     itemsIndexed(items = topTracks, key = { _, t -> "stat_${t.videoId}" }) { idx, track ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Color.White.copy(alpha = 0.05f))
-                                .clickable {
-                                    onPlayTrack(
-                                        SavedTrack(
-                                            videoId = track.videoId,
-                                            title = track.title,
-                                            artist = track.artist,
-                                            durationSec = 0L,
-                                            thumbnailUrl = track.thumbnailUrl,
-                                            addedAtMs = track.lastPlayedAtMs,
-                                        ),
+                        SwipeToQueueRow(
+                            onAddToQueue = {
+                                onAddToQueue(
+                                    QueueEntry(
+                                        videoId = track.videoId,
+                                        title = track.title,
+                                        artist = track.artist,
+                                        durationSec = 0L,
+                                        thumbnailUrl = track.thumbnailUrl,
+                                    ),
+                                )
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            contentBackground = Color(0xFF161922),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color.White.copy(alpha = 0.05f))
+                                    .clickable {
+                                        onPlayTrack(
+                                            SavedTrack(
+                                                videoId = track.videoId,
+                                                title = track.title,
+                                                artist = track.artist,
+                                                durationSec = 0L,
+                                                thumbnailUrl = track.thumbnailUrl,
+                                                addedAtMs = track.lastPlayedAtMs,
+                                            ),
+                                        )
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "${idx + 1}",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White.copy(alpha = 0.52f),
+                                    modifier = Modifier.width(24.dp),
+                                )
+                                ArtworkImage(
+                                    uri = Uri.parse(track.thumbnailUrl),
+                                    contentDescription = track.title,
+                                    cornerRadius = 8.dp,
+                                    placeholderIconSize = 20.dp,
+                                    modifier = Modifier.size(46.dp),
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = track.title,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = track.artist,
+                                        fontSize = 12.sp,
+                                        color = Color.White.copy(alpha = 0.58f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "${idx + 1}",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White.copy(alpha = 0.52f),
-                                modifier = Modifier.width(24.dp),
-                            )
-                            ArtworkImage(
-                                uri = Uri.parse(track.thumbnailUrl),
-                                contentDescription = track.title,
-                                cornerRadius = 8.dp,
-                                placeholderIconSize = 20.dp,
-                                modifier = Modifier.size(46.dp),
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = track.title,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = track.artist,
-                                    fontSize = 12.sp,
-                                    color = Color.White.copy(alpha = 0.58f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                    text = "${track.playCount}x",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
                                 )
                             }
-                            Text(
-                                text = "${track.playCount}x",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
                         }
                     }
                 }
@@ -1364,7 +1400,7 @@ private fun EqualizerDialog(
 }
 
 @Composable
-private fun SleepTimerDialog(
+fun SleepTimerDialog(
     remainingMs: Long?,
     onSelectMinutes: (Int) -> Unit,
     onDismiss: () -> Unit,

@@ -60,6 +60,7 @@ import com.example.musicbase.data.library.UserPlaylist
 import com.example.musicbase.data.offline.DownloadedTrack
 import com.example.musicbase.data.youtube.YouTubeMusicParser
 import com.example.musicbase.player.PlayerUiState
+import com.example.musicbase.player.QueueEntry
 import com.example.musicbase.player.formatDuration
 
 private enum class KoleksiFilter(val labelRes: Int) {
@@ -89,6 +90,7 @@ fun KoleksiTabContent(
     onPlaySavedTrack: (SavedTrack) -> Unit,
     onPlayDownloadedTrack: (DownloadedTrack) -> Unit,
     onDeleteDownloadedTrack: (String) -> Unit,
+    onAddToQueue: (QueueEntry) -> Unit,
     onToggleLikeTrack: (SavedTrack) -> Unit,
     onCreatePlaylist: (String) -> Unit,
     onDeletePlaylist: (String) -> Unit,
@@ -191,6 +193,7 @@ fun KoleksiTabContent(
                     val dl = uiState.downloadedTracks.firstOrNull { it.videoId == saved.videoId }
                     if (dl != null) onPlayDownloadedTrack(dl) else onPlaySavedTrack(saved)
                 },
+                onAddToQueue = onAddToQueue,
                 onRemoveOrUnlike = { track -> onDeleteDownloadedTrack(track.videoId) },
                 onDeletePlaylist = null,
             )
@@ -222,6 +225,7 @@ fun KoleksiTabContent(
                 bottomContentPadding = bottomContentPadding,
                 onBack = { openCollectionId = null },
                 onPlayTrack = onPlaySavedTrack,
+                onAddToQueue = onAddToQueue,
                 onRemoveOrUnlike = { track ->
                     if (isLikedCollection) {
                         onToggleLikeTrack(track)
@@ -336,49 +340,63 @@ fun KoleksiTabContent(
                     val trackId = YouTubeMusicParser.toStableNegativeTrackId(dl.videoId)
                     val isActive = uiState.currentTrack?.id == trackId
                     val sizeBadge = YouTubeMusicParser.formatByteSize(dl.sizeBytes)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 64.dp)
-                            .clickable { onPlayDownloadedTrack(dl) }
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    SwipeToQueueRow(
+                        onAddToQueue = {
+                            onAddToQueue(
+                                QueueEntry(
+                                    videoId = dl.videoId,
+                                    title = dl.title,
+                                    artist = dl.artist,
+                                    durationSec = dl.durationSec,
+                                    thumbnailUrl = dl.thumbnailUrl,
+                                ),
+                            )
+                        },
                     ) {
-                        ArtworkImage(
-                            uri = Uri.parse(dl.thumbnailUrl),
-                            contentDescription = dl.title,
-                            cornerRadius = 8.dp,
-                            placeholderIconSize = 22.dp,
-                            modifier = Modifier.size(50.dp),
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = dl.title,
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isActive) MaterialTheme.colorScheme.primary else Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = if (sizeBadge.isNotBlank()) "${dl.artist} \u2022 $sizeBadge" else dl.artist,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        IconButton(
-                            onClick = { onDeleteDownloadedTrack(dl.videoId) },
-                            modifier = Modifier.size(40.dp),
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 64.dp)
+                                .clickable { onPlayDownloadedTrack(dl) }
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_delete),
-                                contentDescription = stringResource(R.string.action_delete),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp),
+                            ArtworkImage(
+                                uri = Uri.parse(dl.thumbnailUrl),
+                                contentDescription = dl.title,
+                                cornerRadius = 8.dp,
+                                placeholderIconSize = 22.dp,
+                                modifier = Modifier.size(50.dp),
                             )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = dl.title,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isActive) MaterialTheme.colorScheme.primary else Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = if (sizeBadge.isNotBlank()) "${dl.artist} \u2022 $sizeBadge" else dl.artist,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            IconButton(
+                                onClick = { onDeleteDownloadedTrack(dl.videoId) },
+                                modifier = Modifier.size(40.dp),
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_delete),
+                                    contentDescription = stringResource(R.string.action_delete),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -529,15 +547,29 @@ fun KoleksiTabContent(
                 key = { track -> "recent_track_${track.videoId}" },
             ) { track ->
                 val trackId = YouTubeMusicParser.toStableNegativeTrackId(track.videoId)
-                SavedTrackActionRow(
-                    track = track,
-                    isActive = uiState.currentTrack?.id == trackId,
-                    isResolving = uiState.resolvingVideoId == track.videoId,
-                    isLiked = track.videoId in likedVideoIds,
-                    onClick = { onPlaySavedTrack(track) },
-                    onToggleLike = { onToggleLikeTrack(track) },
-                    onAddToPlaylist = { pendingPlaylistTarget = track.videoId },
-                )
+                SwipeToQueueRow(
+                    onAddToQueue = {
+                        onAddToQueue(
+                            QueueEntry(
+                                videoId = track.videoId,
+                                title = track.title,
+                                artist = track.artist,
+                                durationSec = track.durationSec,
+                                thumbnailUrl = track.thumbnailUrl,
+                            ),
+                        )
+                    },
+                ) {
+                    SavedTrackActionRow(
+                        track = track,
+                        isActive = uiState.currentTrack?.id == trackId,
+                        isResolving = uiState.resolvingVideoId == track.videoId,
+                        isLiked = track.videoId in likedVideoIds,
+                        onClick = { onPlaySavedTrack(track) },
+                        onToggleLike = { onToggleLikeTrack(track) },
+                        onAddToPlaylist = { pendingPlaylistTarget = track.videoId },
+                    )
+                }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
         }
@@ -888,6 +920,7 @@ private fun CollectionDetailView(
     bottomContentPadding: Dp,
     onBack: () -> Unit,
     onPlayTrack: (SavedTrack) -> Unit,
+    onAddToQueue: (QueueEntry) -> Unit,
     onRemoveOrUnlike: (SavedTrack) -> Unit,
     onDeletePlaylist: (() -> Unit)?,
 ) {
@@ -1008,70 +1041,84 @@ private fun CollectionDetailView(
                 key = { track -> "detail_${track.videoId}" },
             ) { track ->
                 val trackId = YouTubeMusicParser.toStableNegativeTrackId(track.videoId)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 64.dp)
-                        .clickable { onPlayTrack(track) }
-                        .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                SwipeToQueueRow(
+                    onAddToQueue = {
+                        onAddToQueue(
+                            QueueEntry(
+                                videoId = track.videoId,
+                                title = track.title,
+                                artist = track.artist,
+                                durationSec = track.durationSec,
+                                thumbnailUrl = track.thumbnailUrl,
+                            ),
+                        )
+                    },
                 ) {
-                    ArtworkImage(
-                        uri = Uri.parse(track.thumbnailUrl),
-                        contentDescription = track.title,
-                        cornerRadius = 8.dp,
-                        placeholderIconSize = 20.dp,
-                        modifier = Modifier.size(48.dp),
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = track.title,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = if (activeTrackId == trackId) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onBackground
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 64.dp)
+                            .clickable { onPlayTrack(track) }
+                            .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ArtworkImage(
+                            uri = Uri.parse(track.thumbnailUrl),
+                            contentDescription = track.title,
+                            cornerRadius = 8.dp,
+                            placeholderIconSize = 20.dp,
+                            modifier = Modifier.size(48.dp),
                         )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "${track.artist} · ${formatDuration(track.durationSec * 1000L)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    if (resolvingVideoId == track.videoId) {
-                        CircularProgressIndicator(
-                            color = MaterialTheme.colorScheme.primary,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier
-                                .padding(horizontal = 12.dp)
-                                .size(20.dp),
-                        )
-                    } else {
-                        IconButton(
-                            onClick = { onRemoveOrUnlike(track) },
-                            modifier = Modifier.size(42.dp),
-                        ) {
-                            Icon(
-                                painter = painterResource(
-                                    if (isLikedCollection) R.drawable.ic_favorite else R.drawable.ic_close,
-                                ),
-                                contentDescription = stringResource(
-                                    if (isLikedCollection) R.string.cd_unlike_track else R.string.cd_remove_track,
-                                ),
-                                tint = if (isLikedCollection) {
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = track.title,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = if (activeTrackId == trackId) {
                                     MaterialTheme.colorScheme.primary
                                 } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                    MaterialTheme.colorScheme.onBackground
                                 },
-                                modifier = Modifier.size(20.dp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "${track.artist} · ${formatDuration(track.durationSec * 1000L)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (resolvingVideoId == track.videoId) {
+                            CircularProgressIndicator(
+                                color = MaterialTheme.colorScheme.primary,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier
+                                    .padding(horizontal = 12.dp)
+                                    .size(20.dp),
+                            )
+                        } else {
+                            IconButton(
+                                onClick = { onRemoveOrUnlike(track) },
+                                modifier = Modifier.size(42.dp),
+                            ) {
+                                Icon(
+                                    painter = painterResource(
+                                        if (isLikedCollection) R.drawable.ic_favorite else R.drawable.ic_close,
+                                    ),
+                                    contentDescription = stringResource(
+                                        if (isLikedCollection) R.string.cd_unlike_track else R.string.cd_remove_track,
+                                    ),
+                                    tint = if (isLikedCollection) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
                         }
                     }
                 }

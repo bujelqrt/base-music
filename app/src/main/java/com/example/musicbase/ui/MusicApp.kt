@@ -75,6 +75,8 @@ fun MusicApp(
                 onDeletePlaylist = viewModel::deletePlaylist,
                 onAddTrackToPlaylist = viewModel::addTrackToPlaylist,
                 onRemoveTrackFromPlaylist = viewModel::removeTrackFromPlaylist,
+                onAddToQueue = viewModel::enqueueTrack,
+                onDismissQueueToast = viewModel::clearQueueToast,
                 onTogglePlayPause = viewModel::togglePlayPause,
                 onSkipNext = viewModel::skipNext,
                 onClearHistory = viewModel::clearRecentHistory,
@@ -100,6 +102,7 @@ fun MusicApp(
                 onPlayQueueIndex = viewModel::playQueueIndex,
                 onRemoveFromQueue = viewModel::removeFromQueue,
                 onMoveQueueItem = viewModel::moveQueueItem,
+                onClearManualQueue = viewModel::clearManualQueue,
                 onTogglePlayPause = viewModel::togglePlayPause,
                 onSkipPrevious = viewModel::skipPrevious,
                 onSkipNext = viewModel::skipNext,
@@ -108,6 +111,7 @@ fun MusicApp(
                 onResetLyricsOffset = viewModel::resetLyricsOffset,
                 onToggleShuffle = viewModel::toggleShuffle,
                 onCycleRepeat = viewModel::cycleRepeatMode,
+                onSetSleepTimerMinutes = viewModel::setSleepTimerMinutes,
             )
         }
         composable(Routes.SETTINGS) {

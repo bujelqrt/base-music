@@ -173,12 +173,25 @@
     <string name="cd_download_track">Unduh untuk offline</string>
     <string name="cd_downloaded_track">Sudah diunduh offline</string>
     <string name="cd_open_queue">Lihat antrean berikutnya</string>
-    <string name="queue_title">Antrean Berikutnya</string>
+    <string name="queue_title">Antrean</string>
+    <string name="queue_playing_prefix">Memutar</string>
+    <string name="queue_edit">Edit</string>
+    <string name="queue_done">Selesai</string>
+    <string name="queue_action_shuffle">Shuffle</string>
+    <string name="queue_action_repeat">Ulang</string>
+    <string name="queue_action_timer">Pengatur Waktu</string>
+    <string name="cd_reorder_queue">Geser untuk ubah urutan</string>
     <string name="queue_now_playing">Sedang diputar</string>
+    <string name="queue_manual_section">Dalam Antrean</string>
+    <string name="queue_clear_manual">Bersihkan</string>
     <string name="queue_up_next">Berikutnya</string>
     <string name="queue_empty">Antrean masih kosong.</string>
+    <string name="queue_swipe_hint">Geser kanan lagu mana saja untuk masuk antrean, atau biarkan radio otomatis melanjutkan.</string>
     <string name="cd_remove_queue">Hapus dari antrean</string>
     <string name="cd_move_queue_up">Naikkan urutan</string>
+    <string name="swipe_add_to_queue">Tambahkan ke antrean</string>
+    <string name="swipe_queue_short">Antrean</string>
+    <string name="queue_added_toast">Ditambahkan ke antrean</string>
 
     <string name="cd_share_lyrics">Bagikan kartu lirik</string>
     <string name="lyrics_share_hint">Pilih 1 hingga 4 baris lirik untuk dijadikan kartu</string>

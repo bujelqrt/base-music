@@ -56,6 +56,11 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+data class QueueToastEvent(
+    val id: Long,
+    val trackTitle: String,
+)
+
 data class PlayerUiState(
     val homeSections: List<YouTubeHomeSection> = emptyList(),
     val isLoadingHome: Boolean = false,
@@ -87,6 +92,8 @@ data class PlayerUiState(
     val downloadingVideoId: String? = null,
     val queueEntries: List<QueueEntry> = emptyList(),
     val queueIndex: Int = -1,
+    val manualQueueCount: Int = 0,
+    val queueToastEvent: QueueToastEvent? = null,
     val sleepTimerRemainingMs: Long? = null,
     val isPlaying: Boolean = false,
     val positionMs: Long = 0L,
@@ -138,6 +145,8 @@ class PlayerViewModel(
     private var appRepeatMode: Int = Player.REPEAT_MODE_OFF
     private var playbackQueue: List<QueueEntry> = emptyList()
     private var queueIndex: Int = -1
+    private var manualQueueCount: Int = 0
+    private var queueToastSeq: Long = 0L
     private val visitedQueueIndices = HashSet<Int>()
     private val playedVideoIds = HashSet<String>()
     private val savedTrackById = HashMap<Long, SavedTrack>()
@@ -377,6 +386,11 @@ class PlayerViewModel(
 
     fun playQueueIndex(index: Int) {
         if (index !in playbackQueue.indices) return
+        manualQueueCount = if (index > queueIndex) {
+            (manualQueueCount - (index - queueIndex)).coerceAtLeast(0)
+        } else {
+            0
+        }
         queueIndex = index
         visitedQueueIndices.add(index)
         publishQueueState()
@@ -388,8 +402,60 @@ class PlayerViewModel(
         )
     }
 
+    fun enqueueTrack(entry: QueueEntry) {
+        if (entry.videoId.isBlank()) return
+        val result = PlaybackQueueLogic.enqueueTrack(
+            queue = playbackQueue,
+            currentIndex = queueIndex,
+            manualQueueCount = manualQueueCount,
+            entry = entry,
+        )
+        playbackQueue = result.queue
+        queueIndex = result.currentIndex
+        manualQueueCount = result.manualQueueCount
+        val (cleanTitle, _) = LyricsParser.cleanQueryMetadata(entry.title, entry.artist)
+        val displayTitle = cleanTitle.ifBlank { entry.title.trim() }
+        val toastEvent = QueueToastEvent(
+            id = ++queueToastSeq,
+            trackTitle = displayTitle,
+        )
+        _uiState.update {
+            it.copy(
+                queueEntries = playbackQueue,
+                queueIndex = queueIndex,
+                manualQueueCount = manualQueueCount,
+                queueToastEvent = toastEvent,
+            )
+        }
+    }
+
+    fun clearManualQueue() {
+        val result = PlaybackQueueLogic.clearManualQueue(
+            queue = playbackQueue,
+            currentIndex = queueIndex,
+            manualQueueCount = manualQueueCount,
+        )
+        playbackQueue = result.queue
+        queueIndex = result.currentIndex
+        manualQueueCount = result.manualQueueCount
+        publishQueueState()
+    }
+
+    fun clearQueueToast(eventId: Long) {
+        _uiState.update { state ->
+            if (state.queueToastEvent?.id == eventId) {
+                state.copy(queueToastEvent = null)
+            } else {
+                state
+            }
+        }
+    }
+
     fun removeFromQueue(index: Int) {
         if (index !in playbackQueue.indices || index == queueIndex) return
+        if (index in (queueIndex + 1)..(queueIndex + manualQueueCount)) {
+            manualQueueCount = (manualQueueCount - 1).coerceAtLeast(0)
+        }
         val mutable = playbackQueue.toMutableList()
         mutable.removeAt(index)
         playbackQueue = mutable
@@ -419,6 +485,7 @@ class PlayerViewModel(
             it.copy(
                 queueEntries = playbackQueue,
                 queueIndex = queueIndex,
+                manualQueueCount = manualQueueCount,
             )
         }
     }
@@ -908,7 +975,9 @@ class PlayerViewModel(
         val fromSearch = state.searchResults.any { it.videoId == item.videoId }
         val entries = buildList {
             if (fromSearch) {
-                state.searchResults.forEach { add(it.toQueueEntry()) }
+                // Avoid dumping lyric/karaoke search reuploads of the same song into Up Next;
+                // user-swiped songs or related-artist radio will naturally follow instead.
+                add(item.toQueueEntry())
             } else {
                 val homeItems = state.homeSections.flatMap { it.items }
                 if (homeItems.none { it.videoId == item.videoId }) {
@@ -1137,6 +1206,7 @@ class PlayerViewModel(
         playbackQueue = deduped
         val foundIdx = deduped.indexOfFirst { it.videoId == activeVideoId }
         queueIndex = if (foundIdx >= 0) foundIdx else 0
+        manualQueueCount = 0
         visitedQueueIndices.clear()
         if (queueIndex in deduped.indices) {
             visitedQueueIndices.add(queueIndex)
@@ -1145,13 +1215,19 @@ class PlayerViewModel(
     }
 
     private fun advanceToNextTrack() {
-        val nextIdx = PlaybackQueueLogic.pickNextIndex(
-            queueSize = playbackQueue.size,
-            currentIndex = queueIndex,
-            isShuffleEnabled = appShuffleEnabled,
-            repeatMode = toLogicRepeatMode(appRepeatMode),
-            visitedIndices = visitedQueueIndices,
-        )
+        val hasManualUpNext = manualQueueCount > 0 && (queueIndex + 1) in playbackQueue.indices
+        val nextIdx = if (hasManualUpNext) {
+            manualQueueCount = (manualQueueCount - 1).coerceAtLeast(0)
+            queueIndex + 1
+        } else {
+            PlaybackQueueLogic.pickNextIndex(
+                queueSize = playbackQueue.size,
+                currentIndex = queueIndex,
+                isShuffleEnabled = appShuffleEnabled,
+                repeatMode = toLogicRepeatMode(appRepeatMode),
+                visitedIndices = visitedQueueIndices,
+            )
+        }
         if (nextIdx != null && nextIdx in playbackQueue.indices) {
             queueIndex = nextIdx
             visitedQueueIndices.add(nextIdx)
@@ -1172,7 +1248,8 @@ class PlayerViewModel(
             val currentSaved = _uiState.value.currentSavedTrack
             val rawTitle = current?.title ?: currentSaved?.title.orEmpty()
             val rawArtist = current?.artist ?: currentSaved?.artist.orEmpty()
-            val (_, cleanArtist) = LyricsParser.cleanQueryMetadata(rawTitle, rawArtist)
+            val (cleanCurrentTitle, cleanArtist) = LyricsParser.cleanQueryMetadata(rawTitle, rawArtist)
+            val normalizedCurrentTitle = cleanCurrentTitle.trim().lowercase(Locale.US)
             val radioQuery = if (cleanArtist.isNotBlank() && cleanArtist != "-") {
                 "$cleanArtist lagu official audio"
             } else {
@@ -1193,7 +1270,16 @@ class PlayerViewModel(
 
             val existingIds = playbackQueue.map { it.videoId }.toHashSet()
             var freshEntries = fetched
-                .filter { it.videoId !in playedVideoIds && it.videoId !in existingIds }
+                .filter { item ->
+                    if (item.videoId in playedVideoIds || item.videoId in existingIds) {
+                        false
+                    } else if (normalizedCurrentTitle.isNotEmpty()) {
+                        val (candTitle, _) = LyricsParser.cleanQueryMetadata(item.title, item.artist)
+                        candTitle.trim().lowercase(Locale.US) != normalizedCurrentTitle
+                    } else {
+                        true
+                    }
+                }
                 .map { it.toQueueEntry() }
 
             if (freshEntries.isEmpty()) {
