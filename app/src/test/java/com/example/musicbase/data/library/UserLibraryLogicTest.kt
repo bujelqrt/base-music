@@ -60,6 +60,13 @@ class UserLibraryLogicTest {
     }
 
     @Test
+    fun removeTrackById_removesOnlyMatchingEntryFromHistory() {
+        val history = listOf(trackA, trackB)
+        val updated = UserLibraryLogic.removeTrackById(history, trackA.videoId)
+        assertEquals(listOf(trackB.videoId), updated.map { it.videoId })
+    }
+
+    @Test
     fun extractDistinctArtists_groupsUniqueTracksPerArtist() {
         val snapshot = UserLibrarySnapshot(
             likedTracks = listOf(trackA),

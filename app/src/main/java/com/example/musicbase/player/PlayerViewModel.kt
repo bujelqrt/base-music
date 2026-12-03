@@ -76,6 +76,7 @@ data class PlayerUiState(
     val likedTracks: List<SavedTrack> = emptyList(),
     val playlists: List<UserPlaylist> = emptyList(),
     val recentTracks: List<SavedTrack> = emptyList(),
+    val searchHistory: List<SavedTrack> = emptyList(),
     val savedArtists: List<SavedArtist> = emptyList(),
     val currentSavedTrack: SavedTrack? = null,
     val isCurrentTrackLiked: Boolean = false,
@@ -503,6 +504,40 @@ class PlayerViewModel(
         }
     }
 
+    fun removeSearchHistoryItem(videoId: String) {
+        persistLibrary { snapshot ->
+            snapshot.copy(
+                searchHistory = UserLibraryLogic.removeTrackById(snapshot.searchHistory, videoId),
+            )
+        }
+    }
+
+    fun clearSearchHistory() {
+        persistLibrary { snapshot ->
+            snapshot.copy(searchHistory = emptyList())
+        }
+    }
+
+    fun playSearchHistoryTrack(track: SavedTrack) {
+        val now = System.currentTimeMillis()
+        persistLibrary { snapshot ->
+            snapshot.copy(
+                searchHistory = UserLibraryLogic.recordRecent(
+                    current = snapshot.searchHistory,
+                    track = track,
+                    nowMs = now,
+                    maxSize = 20,
+                ),
+            )
+        }
+        seedPlaybackQueue(listOf(track.toQueueEntry()), activeVideoId = track.videoId)
+        resolveAndPlayOnline(
+            queryOrUrl = track.videoId,
+            targetVideoId = track.videoId,
+            preserveQueue = true,
+        )
+    }
+
     fun clearListeningStats() {
         val empty = ListeningStatsSnapshot()
         _uiState.update { it.copy(listeningStats = empty) }
@@ -569,6 +604,9 @@ class PlayerViewModel(
         snapshot.recentTracks.forEach { saved ->
             savedTrackById[YouTubeMusicParser.toStableNegativeTrackId(saved.videoId)] = saved
         }
+        snapshot.searchHistory.forEach { saved ->
+            savedTrackById[YouTubeMusicParser.toStableNegativeTrackId(saved.videoId)] = saved
+        }
         snapshot.playlists.forEach { playlist ->
             playlist.tracks.forEach { saved ->
                 savedTrackById[YouTubeMusicParser.toStableNegativeTrackId(saved.videoId)] = saved
@@ -585,6 +623,7 @@ class PlayerViewModel(
                 likedTracks = snapshot.likedTracks,
                 playlists = snapshot.playlists,
                 recentTracks = snapshot.recentTracks,
+                searchHistory = snapshot.searchHistory,
                 savedArtists = artists,
                 currentSavedTrack = currentSaved,
                 isCurrentTrackLiked = isLiked,
@@ -598,6 +637,7 @@ class PlayerViewModel(
             likedTracks = currentState.likedTracks,
             playlists = currentState.playlists,
             recentTracks = currentState.recentTracks,
+            searchHistory = currentState.searchHistory,
         )
         val after = transform(before)
         indexSavedTracks(after)
@@ -973,6 +1013,28 @@ class PlayerViewModel(
     fun playYouTubeItem(item: YouTubeSearchItem) {
         val state = _uiState.value
         val fromSearch = state.searchResults.any { it.videoId == item.videoId }
+        if (fromSearch) {
+            val now = System.currentTimeMillis()
+            val (cleanTitle, cleanArtist) = LyricsParser.cleanQueryMetadata(item.title, item.artist)
+            val searchedTrack = SavedTrack(
+                videoId = item.videoId,
+                title = cleanTitle.ifBlank { item.title },
+                artist = cleanArtist.ifBlank { item.artist },
+                durationSec = item.durationSec,
+                thumbnailUrl = item.thumbnailUrl,
+                addedAtMs = now,
+            )
+            persistLibrary { snapshot ->
+                snapshot.copy(
+                    searchHistory = UserLibraryLogic.recordRecent(
+                        current = snapshot.searchHistory,
+                        track = searchedTrack,
+                        nowMs = now,
+                        maxSize = 20,
+                    ),
+                )
+            }
+        }
         val entries = buildList {
             if (fromSearch) {
                 // Avoid dumping lyric/karaoke search reuploads of the same song into Up Next;

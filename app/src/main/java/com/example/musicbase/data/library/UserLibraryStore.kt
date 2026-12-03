@@ -46,6 +46,7 @@ class UserLibraryStore(
     private fun parseSnapshot(root: JSONObject): UserLibrarySnapshot {
         val liked = parseTrackArray(root.optJSONArray("likedTracks"))
         val recent = parseTrackArray(root.optJSONArray("recentTracks"))
+        val searchHistory = parseTrackArray(root.optJSONArray("searchHistory"))
         val playlistsArray = root.optJSONArray("playlists")
         val playlists = buildList {
             if (playlistsArray != null) {
@@ -69,6 +70,7 @@ class UserLibraryStore(
             likedTracks = liked,
             playlists = playlists,
             recentTracks = recent,
+            searchHistory = searchHistory,
         )
     }
 
@@ -99,6 +101,7 @@ class UserLibraryStore(
         return JSONObject().apply {
             put("likedTracks", serializeTrackArray(snapshot.likedTracks))
             put("recentTracks", serializeTrackArray(snapshot.recentTracks))
+            put("searchHistory", serializeTrackArray(snapshot.searchHistory))
             val playlistsArray = JSONArray()
             snapshot.playlists.forEach { playlist ->
                 playlistsArray.put(

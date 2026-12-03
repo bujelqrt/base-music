@@ -150,6 +150,9 @@ fun LibraryScreen(
     onSearchCatalog: (String) -> Unit,
     onClearSearch: () -> Unit,
     onYouTubeItemClick: (YouTubeSearchItem) -> Unit,
+    onPlaySearchHistoryTrack: (SavedTrack) -> Unit,
+    onRemoveSearchHistoryItem: (String) -> Unit,
+    onClearSearchHistory: () -> Unit,
     onPlaySavedTrack: (SavedTrack) -> Unit,
     onPlayDownloadedTrack: (DownloadedTrack) -> Unit,
     onDeleteDownloadedTrack: (String) -> Unit,
@@ -344,6 +347,9 @@ fun LibraryScreen(
                         onOpenSettings = onOpenSettings,
                         uiState = uiState,
                         onYouTubeItemClick = onYouTubeItemClick,
+                        onPlaySearchHistoryTrack = onPlaySearchHistoryTrack,
+                        onRemoveSearchHistoryItem = onRemoveSearchHistoryItem,
+                        onClearSearchHistory = onClearSearchHistory,
                         onAddToQueue = onAddToQueue,
                         onAddTrackToPlaylist = onAddTrackToPlaylist,
                         onCreatePlaylist = onCreatePlaylist,
@@ -1171,25 +1177,33 @@ private fun TrackSquareCard(
 
 @Composable
 private fun SpotifySearchTrackRow(
-    item: YouTubeSearchItem,
+    title: String,
+    artist: String,
+    thumbnailUrl: String,
     isActive: Boolean,
     isResolving: Boolean,
     onClick: () -> Unit,
     onAddClick: () -> Unit,
+    onRemoveClick: (() -> Unit)? = null,
 ) {
-    val cleanTitle = remember(item.title, item.artist) {
-        cleanHomeDisplayTitle(item.title, item.artist)
+    val cleanTitle = remember(title, artist) {
+        cleanHomeDisplayTitle(title, artist)
     }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 62.dp)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 7.dp),
+            .padding(
+                start = 16.dp,
+                end = if (onRemoveClick != null) 8.dp else 16.dp,
+                top = 7.dp,
+                bottom = 7.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ArtworkImage(
-            uri = Uri.parse(item.thumbnailUrl),
+            uri = Uri.parse(thumbnailUrl),
             contentDescription = cleanTitle,
             cornerRadius = 6.dp,
             placeholderIconSize = 22.dp,
@@ -1211,7 +1225,7 @@ private fun SpotifySearchTrackRow(
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
-                text = "${stringResource(R.string.search_song_type_prefix)} \u2022 ${item.artist}",
+                text = "${stringResource(R.string.search_song_type_prefix)} \u2022 $artist",
                 fontSize = 13.sp,
                 color = Color.White.copy(alpha = 0.60f),
                 maxLines = 1,
@@ -1223,7 +1237,9 @@ private fun SpotifySearchTrackRow(
             CircularProgressIndicator(
                 color = MaterialTheme.colorScheme.primary,
                 strokeWidth = 2.dp,
-                modifier = Modifier.size(22.dp),
+                modifier = Modifier
+                    .padding(end = if (onRemoveClick != null) 8.dp else 0.dp)
+                    .size(22.dp),
             )
         } else {
             Box(
@@ -1244,6 +1260,20 @@ private fun SpotifySearchTrackRow(
                     tint = Color.White.copy(alpha = 0.85f),
                     modifier = Modifier.size(16.dp),
                 )
+            }
+            if (onRemoveClick != null) {
+                Spacer(modifier = Modifier.width(4.dp))
+                IconButton(
+                    onClick = onRemoveClick,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_close),
+                        contentDescription = stringResource(R.string.cd_remove_recent_search),
+                        tint = Color.White.copy(alpha = 0.56f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
         }
     }
@@ -1327,6 +1357,9 @@ private fun SearchTabContent(
     onOpenSettings: () -> Unit,
     uiState: PlayerUiState,
     onYouTubeItemClick: (YouTubeSearchItem) -> Unit,
+    onPlaySearchHistoryTrack: (SavedTrack) -> Unit,
+    onRemoveSearchHistoryItem: (String) -> Unit,
+    onClearSearchHistory: () -> Unit,
     onAddToQueue: (QueueEntry) -> Unit,
     onAddTrackToPlaylist: (playlistId: String, track: SavedTrack) -> Unit,
     onCreatePlaylist: (String) -> Unit,
@@ -1686,7 +1719,9 @@ private fun SearchTabContent(
                                         contentBackground = baseBackgroundColor,
                                     ) {
                                         SpotifySearchTrackRow(
-                                            item = item,
+                                            title = item.title,
+                                            artist = item.artist,
+                                            thumbnailUrl = item.thumbnailUrl,
                                             isActive = uiState.currentTrack?.id == trackId,
                                             isResolving = uiState.resolvingVideoId == item.videoId,
                                             onClick = {
@@ -1723,6 +1758,92 @@ private fun SearchTabContent(
                                 color = Color.White.copy(alpha = 0.58f),
                                 textAlign = TextAlign.Center,
                             )
+                        }
+                    }
+
+                    query.isBlank() && uiState.searchHistory.isNotEmpty() -> {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(top = 6.dp, bottom = bottomContentPadding),
+                        ) {
+                            item(key = "recent_search_header") {
+                                Text(
+                                    text = stringResource(R.string.search_recent_title),
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(
+                                        start = 16.dp,
+                                        end = 16.dp,
+                                        top = 6.dp,
+                                        bottom = 8.dp,
+                                    ),
+                                )
+                            }
+
+                            items(
+                                items = uiState.searchHistory,
+                                key = { saved -> "recent_search_${saved.videoId}" },
+                            ) { saved ->
+                                val trackId = YouTubeMusicParser.toStableNegativeTrackId(saved.videoId)
+                                SwipeToQueueRow(
+                                    onAddToQueue = {
+                                        onAddToQueue(
+                                            QueueEntry(
+                                                videoId = saved.videoId,
+                                                title = saved.title,
+                                                artist = saved.artist,
+                                                durationSec = saved.durationSec,
+                                                thumbnailUrl = saved.thumbnailUrl,
+                                            ),
+                                        )
+                                    },
+                                    contentBackground = baseBackgroundColor,
+                                ) {
+                                    SpotifySearchTrackRow(
+                                        title = saved.title,
+                                        artist = saved.artist,
+                                        thumbnailUrl = saved.thumbnailUrl,
+                                        isActive = uiState.currentTrack?.id == trackId,
+                                        isResolving = uiState.resolvingVideoId == saved.videoId,
+                                        onClick = {
+                                            focusManager.clearFocus()
+                                            onPlaySearchHistoryTrack(saved)
+                                        },
+                                        onAddClick = { pendingPlaylistTrack = saved },
+                                        onRemoveClick = { onRemoveSearchHistoryItem(saved.videoId) },
+                                    )
+                                }
+                            }
+
+                            item(key = "clear_recent_searches") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 18.dp, bottom = 8.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .border(
+                                                width = 1.dp,
+                                                color = Color.White.copy(alpha = 0.36f),
+                                                shape = CircleShape,
+                                            )
+                                            .clickable(onClick = onClearSearchHistory)
+                                            .padding(horizontal = 22.dp, vertical = 10.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.search_clear_recent),
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color.White,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 

@@ -1,6 +1,7 @@
 package com.example.musicbase.ui
 
 import android.net.Uri
+import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
@@ -73,7 +74,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -86,6 +91,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -327,44 +333,132 @@ fun NowPlayingScreen(
         val screenW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         val screenH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
 
-        // Unified curved dome & radial dial geometry (matches video reference arch seamlessly)
-        val dialCrestY = screenH * 0.435f
+        // Unified curved dome & radial dial geometry
+        val dialCrestY = screenH * 0.425f
+        val dialCrestDp = with(density) { dialCrestY.toDp() }
         val arcRadius = screenW * 0.80f
         val circleCenterX = screenW * 0.5f
         val circleCenterY = dialCrestY + arcRadius
         val halfW = screenW * 0.5f
         val edgeDropPx = (arcRadius - sqrt((arcRadius * arcRadius - halfW * halfW).coerceAtLeast(0f)))
         val dialBottomEdgeY = dialCrestY + edgeDropPx
+        val coverSize = (dialCrestDp - 88.dp).coerceIn(136.dp, minOf(maxWidth * 0.56f, 218.dp))
 
-        // 1. Full-bleed top hero artwork (generous height so curved dome overlaps cleanly)
+        // 1. Soft atmospheric blurred artwork backdrop (keeps full color mood behind centered cover)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.60f)
+                .fillMaxHeight(0.58f)
                 .align(Alignment.TopCenter),
         ) {
-            ArtworkImage(
-                uri = track.artworkUri,
-                contentDescription = stringResource(R.string.cd_artwork_placeholder),
-                cornerRadius = 0.dp,
-                placeholderIconSize = 72.dp,
-                modifier = Modifier.fillMaxSize(),
-            )
-            // Subtle top scrim for status bar icons & back button
+            val backdropMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                Modifier
+                    .fillMaxSize()
+                    .blur(28.dp)
+                    .alpha(0.62f)
+            } else {
+                Modifier
+                    .fillMaxSize()
+                    .alpha(0.36f)
+            }
+            if (track.artworkUri != null) {
+                ArtworkImage(
+                    uri = track.artworkUri,
+                    contentDescription = null,
+                    cornerRadius = 0.dp,
+                    placeholderIconSize = 64.dp,
+                    contentScale = ContentScale.Crop,
+                    modifier = backdropMod,
+                )
+            }
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(92.dp)
-                    .align(Alignment.TopCenter)
+                    .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Black.copy(alpha = 0.42f),
-                                Color.Transparent,
+                            colorStops = arrayOf(
+                                0.0f to Color.Black.copy(alpha = 0.42f),
+                                0.55f to dominantColor.copy(alpha = 0.24f),
+                                1.0f to domeTopColor.copy(alpha = 0.88f),
                             ),
                         ),
                     ),
             )
+        }
+
+        // 1b. Framed centered 1:1 cover card + top header safely above the dome crest
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(dialCrestDp)
+                .align(Alignment.TopCenter)
+                .statusBarsPadding(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.28f))
+                        .border(0.7.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                        .clickable(onClick = onNavigateBack),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_arrow_back),
+                        contentDescription = stringResource(R.string.cd_navigate_back),
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.screen_now_playing),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color.White.copy(alpha = 0.68f),
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(modifier = Modifier.size(40.dp))
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(bottom = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(coverSize)
+                        .shadow(
+                            elevation = 20.dp,
+                            shape = RoundedCornerShape(20.dp),
+                            ambientColor = Color.Black,
+                            spotColor = Color.Black,
+                        )
+                        .clip(RoundedCornerShape(20.dp))
+                        .border(0.9.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(20.dp)),
+                ) {
+                    ArtworkImage(
+                        uri = track.artworkUri,
+                        contentDescription = stringResource(R.string.cd_artwork_placeholder),
+                        cornerRadius = 20.dp,
+                        placeholderIconSize = 64.dp,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
         }
 
         // 2. Curved Atmospheric Dome + 76-Tick Precision Radial Dial (zero straight seam!)
@@ -515,27 +609,7 @@ fun NowPlayingScreen(
                 },
         )
 
-        // 4. Clean subtle top-left Back button (zero header text obstructing artwork)
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .statusBarsPadding()
-                .padding(start = 14.dp, top = 10.dp)
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.26f))
-                .clickable(onClick = onNavigateBack),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_arrow_back),
-                contentDescription = stringResource(R.string.cd_navigate_back),
-                tint = Color.White,
-                modifier = Modifier.size(22.dp),
-            )
-        }
-
-        // 5. Lower Dome Content: Timestamps (strictly below ticks) + Kinetic Lyrics + Editorial Footer
+        // 4. Lower Dome Content: Timestamps + Full-Width Kinetic Lyrics + Song Info + Utility Pill + Controls
         val lowerContentTopDp = with(density) { (dialBottomEdgeY + 12.dp.toPx()).toDp() }
         Column(
             modifier = Modifier
@@ -554,150 +628,36 @@ fun NowPlayingScreen(
                     text = formatDuration(displayedPositionMs),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
-                    color = Color.White.copy(alpha = 0.54f),
+                    color = Color.White.copy(alpha = 0.56f),
                 )
                 Text(
                     text = formatDuration(durationMs),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
-                    color = Color.White.copy(alpha = 0.54f),
+                    color = Color.White.copy(alpha = 0.56f),
                 )
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Middle section: Kinetic word-pop lyrics on left + sleek vertical utility icons on right
+            // Full-width kinetic word-pop lyrics preview (generous breathing room)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f),
+                    .weight(1f)
+                    .clipToBounds()
+                    .padding(horizontal = 24.dp, vertical = 6.dp),
+                contentAlignment = Alignment.CenterStart,
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(start = 24.dp, end = 64.dp, top = 6.dp, bottom = 8.dp),
-                    contentAlignment = Alignment.TopStart,
-                ) {
-                    KineticKaraokeLyrics(
-                        lyrics = lyrics,
-                        isLoading = uiState.isLoadingLyrics,
-                        activeLineIndex = activeLyricIndex,
-                        positionMs = lyricsPositionMs,
-                        durationMs = durationMs,
-                        onSeekTo = { targetMs ->
-                            onSeekTo((targetMs - uiState.lyricsOffsetMs).coerceIn(0L, durationMs))
-                        },
-                        onOpenFullLyrics = { showFullLyrics = true },
-                    )
-                }
-
-                // Vertical minimal right-edge utility rail (Like, Download, Playlist, Queue, Lyrics)
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 14.dp, bottom = 6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    val activeVideoId = uiState.currentSavedTrack?.videoId
-                    val isDownloaded = activeVideoId != null &&
-                        uiState.downloadedTracks.any { it.videoId == activeVideoId }
-                    val isDownloading = activeVideoId != null && uiState.downloadingVideoId == activeVideoId
-
-                    if (uiState.currentSavedTrack != null) {
-                        IconButton(
-                            onClick = onToggleLike,
-                            modifier = Modifier.size(40.dp),
-                        ) {
-                            Icon(
-                                painter = painterResource(
-                                    if (uiState.isCurrentTrackLiked) {
-                                        R.drawable.ic_favorite
-                                    } else {
-                                        R.drawable.ic_favorite_border
-                                    },
-                                ),
-                                contentDescription = stringResource(
-                                    if (uiState.isCurrentTrackLiked) {
-                                        R.string.cd_unlike_track
-                                    } else {
-                                        R.string.cd_like_track
-                                    },
-                                ),
-                                tint = if (uiState.isCurrentTrackLiked) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    Color.White.copy(alpha = 0.78f)
-                                },
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                        IconButton(
-                            onClick = { if (!isDownloaded && !isDownloading) onDownloadCurrentTrack() },
-                            modifier = Modifier.size(40.dp),
-                        ) {
-                            if (isDownloading) {
-                                CircularProgressIndicator(
-                                    color = MaterialTheme.colorScheme.primary,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            } else {
-                                Icon(
-                                    painter = painterResource(
-                                        if (isDownloaded) R.drawable.ic_download_done else R.drawable.ic_download,
-                                    ),
-                                    contentDescription = stringResource(
-                                        if (isDownloaded) R.string.cd_downloaded_track else R.string.cd_download_track,
-                                    ),
-                                    tint = if (isDownloaded) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        Color.White.copy(alpha = 0.78f)
-                                    },
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = { showAddToPlaylist = true },
-                            modifier = Modifier.size(40.dp),
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_playlist_add),
-                                contentDescription = stringResource(R.string.cd_add_to_playlist),
-                                tint = Color.White.copy(alpha = 0.78f),
-                                modifier = Modifier.size(21.dp),
-                            )
-                        }
-                    }
-                    if (uiState.queueEntries.isNotEmpty()) {
-                        IconButton(
-                            onClick = { showQueueSheet = true },
-                            modifier = Modifier.size(40.dp),
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_queue_music),
-                                contentDescription = stringResource(R.string.cd_open_queue),
-                                tint = Color.White.copy(alpha = 0.78f),
-                                modifier = Modifier.size(21.dp),
-                            )
-                        }
-                    }
-                    if (lyrics != null && lyrics.lines.isNotEmpty()) {
-                        IconButton(
-                            onClick = { showFullLyrics = true },
-                            modifier = Modifier.size(40.dp),
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_view_list),
-                                contentDescription = stringResource(R.string.lyrics_show_full),
-                                tint = Color.White.copy(alpha = 0.78f),
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    }
-                }
+                KineticKaraokeLyrics(
+                    lyrics = lyrics,
+                    isLoading = uiState.isLoadingLyrics,
+                    activeLineIndex = activeLyricIndex,
+                    positionMs = lyricsPositionMs,
+                    durationMs = durationMs,
+                    onSeekTo = { targetMs ->
+                        onSeekTo((targetMs - uiState.lyricsOffsetMs).coerceIn(0L, durationMs))
+                    },
+                    onOpenFullLyrics = { showFullLyrics = true },
+                )
             }
 
             if (!uiState.onlineErrorMessage.isNullOrBlank()) {
@@ -728,37 +688,159 @@ fun NowPlayingScreen(
                     .padding(horizontal = 24.dp),
             ) {
                 Text(
-                    text = track.artist,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = Color.White.copy(alpha = 0.62f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
                     text = displayTitle,
-                    fontSize = 18.sp,
+                    fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = track.artist,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color.White.copy(alpha = 0.66f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-            // Sleek minimalist playback controls bar
+            // Horizontal Liquid-Glass Action Pill (Like, Download, Add Playlist, Queue, Fullscreen Lyrics)
+            val activeVideoId = uiState.currentSavedTrack?.videoId
+            val isDownloaded = activeVideoId != null &&
+                uiState.downloadedTracks.any { it.videoId == activeVideoId }
+            val isDownloading = activeVideoId != null && uiState.downloadingVideoId == activeVideoId
+            val hasQueue = uiState.queueEntries.isNotEmpty()
+            val hasLyrics = lyrics != null && lyrics.lines.isNotEmpty()
+
+            if (uiState.currentSavedTrack != null || hasQueue || hasLyrics) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .height(46.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color.White.copy(alpha = 0.06f))
+                        .border(0.7.dp, Color.White.copy(alpha = 0.11f), RoundedCornerShape(18.dp))
+                        .padding(horizontal = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (uiState.currentSavedTrack != null) {
+                        IconButton(
+                            onClick = onToggleLike,
+                            modifier = Modifier.size(40.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(
+                                    if (uiState.isCurrentTrackLiked) {
+                                        R.drawable.ic_favorite
+                                    } else {
+                                        R.drawable.ic_favorite_border
+                                    },
+                                ),
+                                contentDescription = stringResource(
+                                    if (uiState.isCurrentTrackLiked) {
+                                        R.string.cd_unlike_track
+                                    } else {
+                                        R.string.cd_like_track
+                                    },
+                                ),
+                                tint = if (uiState.isCurrentTrackLiked) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    Color.White.copy(alpha = 0.84f)
+                                },
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = { if (!isDownloaded && !isDownloading) onDownloadCurrentTrack() },
+                            modifier = Modifier.size(40.dp),
+                        ) {
+                            if (isDownloading) {
+                                CircularProgressIndicator(
+                                    color = MaterialTheme.colorScheme.primary,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            } else {
+                                Icon(
+                                    painter = painterResource(
+                                        if (isDownloaded) R.drawable.ic_download_done else R.drawable.ic_download,
+                                    ),
+                                    contentDescription = stringResource(
+                                        if (isDownloaded) R.string.cd_downloaded_track else R.string.cd_download_track,
+                                    ),
+                                    tint = if (isDownloaded) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        Color.White.copy(alpha = 0.84f)
+                                    },
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { showAddToPlaylist = true },
+                            modifier = Modifier.size(40.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_playlist_add),
+                                contentDescription = stringResource(R.string.cd_add_to_playlist),
+                                tint = Color.White.copy(alpha = 0.84f),
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                    if (hasQueue) {
+                        IconButton(
+                            onClick = { showQueueSheet = true },
+                            modifier = Modifier.size(40.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_queue_music),
+                                contentDescription = stringResource(R.string.cd_open_queue),
+                                tint = if (uiState.manualQueueCount > 0) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    Color.White.copy(alpha = 0.84f)
+                                },
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                    if (hasLyrics) {
+                        IconButton(
+                            onClick = { showFullLyrics = true },
+                            modifier = Modifier.size(40.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_lyrics),
+                                contentDescription = stringResource(R.string.lyrics_show_full),
+                                tint = Color.White.copy(alpha = 0.84f),
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+
+            // Sleek playback controls bar with crisp white circular focal Play/Pause
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 8.dp),
+                    .padding(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(
                     onClick = onToggleShuffle,
-                    modifier = Modifier.size(42.dp),
+                    modifier = Modifier.size(44.dp),
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.ic_shuffle),
@@ -770,32 +852,32 @@ fun NowPlayingScreen(
                             },
                         ),
                         tint = if (uiState.isShuffleEnabled) {
-                            Color.White
+                            MaterialTheme.colorScheme.primary
                         } else {
-                            Color.White.copy(alpha = 0.44f)
+                            Color.White.copy(alpha = 0.48f)
                         },
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(21.dp),
                     )
                 }
 
                 IconButton(
                     onClick = onSkipPrevious,
-                    modifier = Modifier.size(46.dp),
+                    modifier = Modifier.size(48.dp),
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.ic_skip_previous),
                         contentDescription = stringResource(R.string.cd_previous),
-                        tint = Color.White.copy(alpha = 0.92f),
-                        modifier = Modifier.size(28.dp),
+                        tint = Color.White,
+                        modifier = Modifier.size(27.dp),
                     )
                 }
 
                 FilledIconButton(
                     onClick = onTogglePlayPause,
-                    modifier = Modifier.size(50.dp),
+                    modifier = Modifier.size(58.dp),
                     colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = Color.White.copy(alpha = 0.16f),
-                        contentColor = Color.White,
+                        containerColor = Color.White,
+                        contentColor = Color(0xFF111318),
                     ),
                 ) {
                     Icon(
@@ -805,19 +887,19 @@ fun NowPlayingScreen(
                         contentDescription = stringResource(
                             if (uiState.isPlaying) R.string.cd_pause else R.string.cd_play,
                         ),
-                        modifier = Modifier.size(26.dp),
+                        modifier = Modifier.size(27.dp),
                     )
                 }
 
                 IconButton(
                     onClick = onSkipNext,
-                    modifier = Modifier.size(46.dp),
+                    modifier = Modifier.size(48.dp),
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.ic_skip_next),
                         contentDescription = stringResource(R.string.cd_next),
-                        tint = Color.White.copy(alpha = 0.92f),
-                        modifier = Modifier.size(28.dp),
+                        tint = Color.White,
+                        modifier = Modifier.size(27.dp),
                     )
                 }
 
@@ -833,17 +915,17 @@ fun NowPlayingScreen(
                 }
                 IconButton(
                     onClick = onCycleRepeat,
-                    modifier = Modifier.size(42.dp),
+                    modifier = Modifier.size(44.dp),
                 ) {
                     Icon(
                         painter = painterResource(repeatIcon),
                         contentDescription = stringResource(repeatDescription),
                         tint = if (uiState.repeatMode != Player.REPEAT_MODE_OFF) {
-                            Color.White
+                            MaterialTheme.colorScheme.primary
                         } else {
-                            Color.White.copy(alpha = 0.44f)
+                            Color.White.copy(alpha = 0.48f)
                         },
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(21.dp),
                     )
                 }
             }

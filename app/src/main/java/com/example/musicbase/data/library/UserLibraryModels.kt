@@ -26,6 +26,7 @@ data class UserLibrarySnapshot(
     val likedTracks: List<SavedTrack> = emptyList(),
     val playlists: List<UserPlaylist> = emptyList(),
     val recentTracks: List<SavedTrack> = emptyList(),
+    val searchHistory: List<SavedTrack> = emptyList(),
 )
 
 object UserLibraryLogic {
@@ -57,6 +58,13 @@ object UserLibraryLogic {
             current.filterTo(this) { it.videoId != track.videoId }
         }
         return updated.take(maxSize.coerceAtLeast(1))
+    }
+
+    fun removeTrackById(
+        current: List<SavedTrack>,
+        videoId: String,
+    ): List<SavedTrack> {
+        return current.filterNot { it.videoId == videoId }
     }
 
     fun createPlaylist(
