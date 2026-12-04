@@ -102,7 +102,6 @@ class PlayerViewModel(
     private var positionPollingJob: Job? = null
     private var searchOnlineJob: Job? = null
     private var autoAdvanceJob: Job? = null
-    private var downloadJob: Job? = null
     private val equalizerManager = AudioEqualizerManager()
     private var lastAutoEndedTrackId: Long? = null
     private var appShuffleEnabled: Boolean = false
@@ -115,6 +114,14 @@ class PlayerViewModel(
     private val playedVideoIds = HashSet<String>()
     private val savedTrackById = HashMap<Long, SavedTrack>()
     private val fallbackStreamsByTrackId = HashMap<Long, List<YouTubeAudioStream>>()
+    private val downloads = DownloadController(
+        scope = viewModelScope,
+        state = _uiState,
+        appContext = appContext,
+        youTubeMusicClient = youTubeMusicClient,
+        offlineDownloadStore = offlineDownloadStore,
+        fallbackStreamsByTrackId = fallbackStreamsByTrackId,
+    )
     private val streamAttemptByTrackId = HashMap<Long, Int>()
     private val streamRefreshAttemptsByTrackId = HashMap<Long, Int>()
     private var streamRefreshJob: Job? = null
@@ -249,17 +256,10 @@ class PlayerViewModel(
         connectToService()
         loadUserLibrary()
         loadListeningStats()
-        loadDownloads()
+        downloads.load()
         viewModelScope.launch { playbackCache.cleanupExpired() }
         equalizerManager.setNormalizeVolume(_uiState.value.audioPreferences.normalizeVolume)
         MonoAudioRegistry.setEnabled(_uiState.value.audioPreferences.monoAudioEnabled)
-    }
-
-    private fun loadDownloads() {
-        viewModelScope.launch {
-            val loaded = offlineDownloadStore.loadAll()
-            _uiState.update { it.copy(downloadedTracks = loaded) }
-        }
     }
 
     fun setAudioQuality(quality: AudioQuality) {
@@ -331,79 +331,7 @@ class PlayerViewModel(
     }
 
     fun downloadCurrentTrack() {
-        val saved = _uiState.value.currentSavedTrack ?: return
-        if (_uiState.value.downloadingVideoId != null) return
-        if (_uiState.value.downloadedTracks.any { it.videoId == saved.videoId }) return
-
-        downloadJob?.cancel()
-        downloadJob = viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    downloadingVideoId = saved.videoId,
-                    onlineErrorMessage = null,
-                )
-            }
-            try {
-                val trackId = YouTubeMusicParser.toStableNegativeTrackId(saved.videoId)
-                val quality = _uiState.value.audioPreferences.quality
-                val (cleanTitle, cleanArtist) = LyricsParser.cleanQueryMetadata(saved.title, saved.artist)
-
-                // Selalu resolve URL baru: URL stream lama (mis. dari sesi putar yang sudah
-                // beberapa menit) bisa kedaluwarsa dan dibalas HTTP 403 oleh googlevideo.
-                var lastError: Exception? = null
-                var downloaded: DownloadedTrack? = null
-                for (attempt in 1..DOWNLOAD_ATTEMPTS) {
-                    val resolved = youTubeMusicClient.resolve(saved.videoId)
-                    val orderedStreams = AudioQualitySelector.orderStreamsForQuality(
-                        streams = resolved.audio,
-                        quality = quality,
-                    )
-                    val targetStream = orderedStreams.firstOrNull()
-                        ?: throw IllegalStateException("Tidak ada stream audio untuk diunduh")
-                    fallbackStreamsByTrackId[trackId] = orderedStreams
-
-                    try {
-                        downloaded = offlineDownloadStore.downloadTrack(
-                            videoId = saved.videoId,
-                            title = cleanTitle.ifBlank { saved.title },
-                            artist = cleanArtist.ifBlank { saved.artist },
-                            durationSec = saved.durationSec,
-                            thumbnailUrl = saved.thumbnailUrl,
-                            streamUrl = targetStream.url,
-                            ext = targetStream.ext,
-                            expectedBytes = targetStream.bytes,
-                        )
-                        break
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        lastError = e
-                        if (attempt == DOWNLOAD_ATTEMPTS) throw e
-                        delay(DOWNLOAD_RETRY_DELAY_MS)
-                    }
-                }
-
-                val result = downloaded
-                    ?: throw (lastError ?: IllegalStateException("Unduhan gagal"))
-                _uiState.update { state ->
-                    val updated = listOf(result) + state.downloadedTracks.filter { it.videoId != result.videoId }
-                    state.copy(
-                        downloadedTracks = updated,
-                        downloadingVideoId = null,
-                    )
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        downloadingVideoId = null,
-                        onlineErrorMessage = e.message?.takeIf { msg -> msg.isNotBlank() }
-                            ?: appContext.getString(R.string.download_error_generic),
-                    )
-                }
-            }
-        }
+        downloads.downloadCurrentTrack()
     }
 
     fun playDownloadedTrack(track: DownloadedTrack) {
@@ -426,17 +354,11 @@ class PlayerViewModel(
     }
 
     fun deleteDownloadedTrack(videoId: String) {
-        viewModelScope.launch {
-            val remaining = offlineDownloadStore.deleteTrack(videoId)
-            _uiState.update { it.copy(downloadedTracks = remaining) }
-        }
+        downloads.delete(videoId)
     }
 
     fun clearAllDownloads() {
-        viewModelScope.launch {
-            val empty = offlineDownloadStore.clearAll()
-            _uiState.update { it.copy(downloadedTracks = empty) }
-        }
+        downloads.clearAll()
     }
 
     fun playQueueIndex(index: Int) {
@@ -1594,7 +1516,7 @@ class PlayerViewModel(
         autoAdvanceJob?.cancel()
         preloadJob?.cancel()
         playbackHealthJob?.cancel()
-        downloadJob?.cancel()
+        downloads.cancel()
         sleepTimer.cancel()
         lyrics.cancel()
         positionPollingJob?.cancel()
@@ -1613,8 +1535,6 @@ class PlayerViewModel(
         private const val PRELOAD_WINDOW_MS = 20_000L
         private const val PLAYBACK_CACHE_PREFETCH_DELAY_MS = 5_000L
         private const val PLAYBACK_HEALTHY_AFTER_MS = 5_000L
-        private const val DOWNLOAD_ATTEMPTS = 2
-        private const val DOWNLOAD_RETRY_DELAY_MS = 600L
 
         fun provideFactory(
             appContext: Context,
