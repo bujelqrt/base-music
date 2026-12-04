@@ -102,11 +102,11 @@ class PlayerViewModel(
     private var hasRefreshedHomeFromNetwork: Boolean = false
     private var appShuffleEnabled: Boolean = false
     private var appRepeatMode: Int = Player.REPEAT_MODE_OFF
-    private var playbackQueue: List<QueueEntry> = emptyList()
-    private var queueIndex: Int = -1
-    private var manualQueueCount: Int = 0
+    private val queue = PlaybackQueueController()
+    private val playbackQueue: List<QueueEntry> get() = queue.entries
+    private val queueIndex: Int get() = queue.currentIndex
+    private val manualQueueCount: Int get() = queue.manualCount
     private var queueToastSeq: Long = 0L
-    private val visitedQueueIndices = HashSet<Int>()
     private val playedVideoIds = HashSet<String>()
     private val savedTrackById = HashMap<Long, SavedTrack>()
     private val fallbackStreamsByTrackId = HashMap<Long, List<YouTubeAudioStream>>()
@@ -437,10 +437,7 @@ class PlayerViewModel(
 
     fun playQueueIndex(index: Int) {
         if (index !in playbackQueue.indices) return
-        applyQueueState(
-            PlaybackQueueLogic.selectIndex(playbackQueue, queueIndex, manualQueueCount, index),
-        )
-        visitedQueueIndices.add(queueIndex)
+        queue.select(index)
         publishQueueState()
         val target = playbackQueue[queueIndex]
         resolveAndPlayOnline(
@@ -452,13 +449,7 @@ class PlayerViewModel(
 
     fun enqueueTrack(entry: QueueEntry) {
         if (entry.videoId.isBlank()) return
-        val result = PlaybackQueueLogic.enqueueTrack(
-            queue = playbackQueue,
-            currentIndex = queueIndex,
-            manualQueueCount = manualQueueCount,
-            entry = entry,
-        )
-        applyQueueState(result)
+        queue.enqueue(entry)
         clearPreloadedTrack()
         val (cleanTitle, _) = LyricsParser.cleanQueryMetadata(entry.title, entry.artist)
         val displayTitle = cleanTitle.ifBlank { entry.title.trim() }
@@ -477,12 +468,7 @@ class PlayerViewModel(
     }
 
     fun clearManualQueue() {
-        val result = PlaybackQueueLogic.clearManualQueue(
-            queue = playbackQueue,
-            currentIndex = queueIndex,
-            manualQueueCount = manualQueueCount,
-        )
-        applyQueueState(result)
+        queue.clearManual()
         clearPreloadedTrack()
         publishQueueState()
     }
@@ -499,26 +485,16 @@ class PlayerViewModel(
 
     fun removeFromQueue(index: Int) {
         if (index !in playbackQueue.indices || index == queueIndex) return
-        applyQueueState(
-            PlaybackQueueLogic.removeAt(playbackQueue, queueIndex, manualQueueCount, index),
-        )
+        queue.remove(index)
         clearPreloadedTrack()
         publishQueueState()
     }
 
     fun moveQueueItem(fromIndex: Int, toIndex: Int) {
         if (fromIndex !in playbackQueue.indices || toIndex !in playbackQueue.indices || fromIndex == toIndex) return
-        applyQueueState(
-            PlaybackQueueLogic.move(playbackQueue, queueIndex, manualQueueCount, fromIndex, toIndex),
-        )
+        queue.move(fromIndex, toIndex)
         clearPreloadedTrack()
         publishQueueState()
-    }
-
-    private fun applyQueueState(state: QueueState) {
-        playbackQueue = state.queue
-        queueIndex = state.currentIndex
-        manualQueueCount = state.manualQueueCount
     }
 
     private fun publishQueueState() {
@@ -1409,32 +1385,16 @@ class PlayerViewModel(
 
     private fun seedPlaybackQueue(entries: List<QueueEntry>, activeVideoId: String) {
         clearPreloadedTrack()
-        val seeded = PlaybackQueueLogic.seed(entries, activeVideoId)
-        applyQueueState(QueueState(seeded.queue, seeded.currentIndex, manualQueueCount = 0))
-        visitedQueueIndices.clear()
-        if (queueIndex in seeded.queue.indices) {
-            visitedQueueIndices.add(queueIndex)
-        }
+        queue.seed(entries, activeVideoId)
         publishQueueState()
     }
 
     private fun advanceToNextTrack(): Boolean {
-        val hasManualUpNext = manualQueueCount > 0 && (queueIndex + 1) in playbackQueue.indices
-        val nextIdx = if (hasManualUpNext) {
-            manualQueueCount = (manualQueueCount - 1).coerceAtLeast(0)
-            queueIndex + 1
-        } else {
-            PlaybackQueueLogic.pickNextIndex(
-                queueSize = playbackQueue.size,
-                currentIndex = queueIndex,
-                isShuffleEnabled = appShuffleEnabled,
-                repeatMode = toLogicRepeatMode(appRepeatMode),
-                visitedIndices = visitedQueueIndices,
-            )
-        }
-        if (nextIdx != null && nextIdx in playbackQueue.indices) {
-            queueIndex = nextIdx
-            visitedQueueIndices.add(nextIdx)
+        val nextIdx = queue.advance(
+            shuffleEnabled = appShuffleEnabled,
+            repeatMode = toLogicRepeatMode(appRepeatMode),
+        )
+        if (nextIdx != null) {
             publishQueueState()
             val nextEntry = playbackQueue[nextIdx]
             val cachedResult = preloadedTrack
@@ -1504,11 +1464,8 @@ class PlayerViewModel(
             }
 
             val dedupedFresh = PlaybackQueueLogic.deduplicateQueue(freshEntries)
-            if (dedupedFresh.isNotEmpty()) {
-                val startIdx = playbackQueue.size
-                playbackQueue = playbackQueue + dedupedFresh
-                queueIndex = startIdx
-                visitedQueueIndices.add(startIdx)
+            val startIdx = queue.append(dedupedFresh)
+            if (startIdx != null) {
                 publishQueueState()
                 val nextEntry = playbackQueue[startIdx]
                 resolveAndPlayOnline(
@@ -1518,11 +1475,9 @@ class PlayerViewModel(
                 )
             } else if (playbackQueue.isNotEmpty()) {
                 // Every known song was played: reset cycle cleanly from the start
-                visitedQueueIndices.clear()
                 playedVideoIds.clear()
-                queueIndex = 0
-                visitedQueueIndices.add(0)
-                val first = playbackQueue[0]
+                queue.restart()
+                val first = playbackQueue[queue.currentIndex]
                 resolveAndPlayOnline(
                     queryOrUrl = first.videoId,
                     targetVideoId = first.videoId,
@@ -1533,11 +1488,8 @@ class PlayerViewModel(
         return true
     }
 
-    private fun peekNextQueueIndex(): Int? = PlaybackQueueLogic.peekNextIndex(
-        queueSize = playbackQueue.size,
-        currentIndex = queueIndex,
-        manualQueueCount = manualQueueCount,
-        isShuffleEnabled = appShuffleEnabled,
+    private fun peekNextQueueIndex(): Int? = queue.peekNext(
+        shuffleEnabled = appShuffleEnabled,
         repeatMode = toLogicRepeatMode(appRepeatMode),
     )
 
@@ -1774,14 +1726,8 @@ class PlayerViewModel(
             seekTo(0L)
             return
         }
-        val prevIdx = PlaybackQueueLogic.pickPreviousIndex(
-            queueSize = playbackQueue.size,
-            currentIndex = queueIndex,
-            repeatMode = toLogicRepeatMode(appRepeatMode),
-        )
-        if (prevIdx != null && prevIdx in playbackQueue.indices) {
-            queueIndex = prevIdx
-            visitedQueueIndices.add(prevIdx)
+        val prevIdx = queue.previous(toLogicRepeatMode(appRepeatMode))
+        if (prevIdx != null) {
             publishQueueState()
             val prevEntry = playbackQueue[prevIdx]
             resolveAndPlayOnline(
