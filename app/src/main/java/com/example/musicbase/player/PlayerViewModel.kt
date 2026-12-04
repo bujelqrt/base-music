@@ -82,6 +82,9 @@ class PlayerViewModel(
     )
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
 
+    private val lyrics = LyricsController(viewModelScope, _uiState, lyricsClient)
+    private val sleepTimer = SleepTimerController(viewModelScope, _uiState) { controller?.pause() }
+
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
     private var pendingPlayOnlineIndex: Int? = null
@@ -94,10 +97,7 @@ class PlayerViewModel(
     private var searchOnlineJob: Job? = null
     private var autoAdvanceJob: Job? = null
     private var downloadJob: Job? = null
-    private var sleepTimerJob: Job? = null
-    private var lyricsJob: Job? = null
     private val equalizerManager = AudioEqualizerManager()
-    private var lastLyricsTrackId: Long? = null
     private var lastAutoEndedTrackId: Long? = null
     private var hasRefreshedHomeFromNetwork: Boolean = false
     private var appShuffleEnabled: Boolean = false
@@ -117,7 +117,6 @@ class PlayerViewModel(
     private var preloadedTrack: PreloadedTrack? = null
     private var preloadFailedVideoId: String? = null
     private var playbackHealthJob: Job? = null
-    private val lyricsOffsetByTrackId = HashMap<Long, Long>()
 
     private data class PreloadedTrack(
         val videoId: String,
@@ -557,26 +556,7 @@ class PlayerViewModel(
     }
 
     fun setSleepTimerMinutes(minutes: Int) {
-        sleepTimerJob?.cancel()
-        sleepTimerJob = null
-        if (minutes <= 0) {
-            _uiState.update { it.copy(sleepTimerRemainingMs = null) }
-            return
-        }
-        val targetEndMs = System.currentTimeMillis() + minutes * 60_000L
-        _uiState.update { it.copy(sleepTimerRemainingMs = minutes * 60_000L) }
-        sleepTimerJob = viewModelScope.launch {
-            while (isActive) {
-                val remaining = (targetEndMs - System.currentTimeMillis()).coerceAtLeast(0L)
-                _uiState.update { it.copy(sleepTimerRemainingMs = remaining) }
-                if (remaining <= 0L) {
-                    controller?.pause()
-                    _uiState.update { it.copy(sleepTimerRemainingMs = null) }
-                    break
-                }
-                delay(1_000L)
-            }
-        }
+        sleepTimer.setMinutes(minutes)
     }
 
     private fun loadUserLibrary() {
@@ -1026,16 +1006,11 @@ class PlayerViewModel(
     }
 
     fun adjustLyricsOffset(deltaMs: Long) {
-        val trackId = _uiState.value.currentTrack?.id ?: return
-        val next = ((lyricsOffsetByTrackId[trackId] ?: 0L) + deltaMs).coerceIn(-15_000L, 15_000L)
-        lyricsOffsetByTrackId[trackId] = next
-        _uiState.update { it.copy(lyricsOffsetMs = next) }
+        lyrics.adjustOffset(_uiState.value.currentTrack?.id, deltaMs)
     }
 
     fun resetLyricsOffset() {
-        val trackId = _uiState.value.currentTrack?.id ?: return
-        lyricsOffsetByTrackId.remove(trackId)
-        _uiState.update { it.copy(lyricsOffsetMs = 0L) }
+        lyrics.resetOffset(_uiState.value.currentTrack?.id)
     }
 
     fun playYouTubeItem(item: YouTubeSearchItem) {
@@ -1794,42 +1769,6 @@ class PlayerViewModel(
         }
     }
 
-    private fun fetchLyricsIfNeeded(track: Track?, durationMs: Long) {
-        if (track == null) {
-            lastLyricsTrackId = null
-            lyricsJob?.cancel()
-            _uiState.update { it.copy(lyrics = null, isLoadingLyrics = false) }
-            return
-        }
-        if (track.id == lastLyricsTrackId) return
-        lastLyricsTrackId = track.id
-
-        lyricsJob?.cancel()
-        lyricsJob = viewModelScope.launch {
-            _uiState.update { it.copy(lyrics = null, isLoadingLyrics = true) }
-            try {
-                val saved = savedTrackById[track.id]
-                val cacheKey = saved?.videoId ?: "${track.id}:${track.title}:${track.artist}"
-                val durationSec = (durationMs / 1000L).coerceAtLeast(saved?.durationSec ?: 0L)
-                val fetched = lyricsClient.fetchLyrics(
-                    cacheKey = cacheKey,
-                    rawTitle = track.title,
-                    rawArtist = track.artist,
-                    durationSec = durationSec,
-                )
-                if (lastLyricsTrackId == track.id) {
-                    _uiState.update { it.copy(lyrics = fetched, isLoadingLyrics = false) }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                if (lastLyricsTrackId == track.id) {
-                    _uiState.update { it.copy(lyrics = null, isLoadingLyrics = false) }
-                }
-            }
-        }
-    }
-
     private fun syncPositionOnly() {
         val mediaController = controller ?: return
         val position = mediaController.currentPosition.coerceAtLeast(0L)
@@ -1852,18 +1791,17 @@ class PlayerViewModel(
         val mediaController = controller ?: return
         val activeItem = mediaController.currentMediaItem
         val currentTrack = resolveTrack(activeItem)
+        val currentSaved = currentTrack?.let { savedTrackById[it.id] }
         val duration = resolveDuration(mediaController, currentTrack)
         val position = mediaController.currentPosition.coerceAtLeast(0L)
 
         _uiState.update { state ->
-            val currentSaved = currentTrack?.let { savedTrackById[it.id] }
             val isLiked = currentSaved != null && state.likedTracks.any { it.videoId == currentSaved.videoId }
-            val trackOffset = currentTrack?.let { lyricsOffsetByTrackId[it.id] } ?: 0L
             state.copy(
                 currentTrack = currentTrack,
                 currentSavedTrack = currentSaved,
                 isCurrentTrackLiked = isLiked,
-                lyricsOffsetMs = trackOffset,
+                lyricsOffsetMs = lyrics.offsetFor(currentTrack?.id),
                 isPlaying = mediaController.isPlaying,
                 positionMs = position,
                 durationMs = duration,
@@ -1871,7 +1809,7 @@ class PlayerViewModel(
                 repeatMode = appRepeatMode,
             )
         }
-        fetchLyricsIfNeeded(currentTrack, duration)
+        lyrics.loadFor(currentTrack, duration, currentSaved)
     }
 
     private fun resolveTrack(mediaItem: MediaItem?): Track? {
@@ -1915,8 +1853,8 @@ class PlayerViewModel(
         preloadJob?.cancel()
         playbackHealthJob?.cancel()
         downloadJob?.cancel()
-        sleepTimerJob?.cancel()
-        lyricsJob?.cancel()
+        sleepTimer.cancel()
+        lyrics.cancel()
         positionPollingJob?.cancel()
         equalizerManager.release()
         MediaControlCallbackRegistry.clear()
