@@ -19,20 +19,16 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.example.musicbase.R
 import com.example.musicbase.data.Track
-import com.example.musicbase.data.library.SavedArtist
 import com.example.musicbase.data.library.SavedTrack
 import com.example.musicbase.data.library.UserLibraryLogic
 import com.example.musicbase.data.library.UserLibrarySnapshot
 import com.example.musicbase.data.library.UserLibraryStore
-import com.example.musicbase.data.library.UserPlaylist
 import com.example.musicbase.data.lyrics.LyricsClient
 import com.example.musicbase.data.lyrics.LyricsParser
-import com.example.musicbase.data.lyrics.TrackLyrics
 import com.example.musicbase.data.offline.DownloadedTrack
 import com.example.musicbase.data.offline.OfflineDownloadStore
 import com.example.musicbase.data.platform.PlatformTrack
 import com.example.musicbase.data.platform.SpotifyCatalog
-import com.example.musicbase.data.settings.AudioPreferences
 import com.example.musicbase.data.settings.AudioQuality
 import com.example.musicbase.data.settings.AudioQualitySelector
 import com.example.musicbase.data.settings.AudioSettingsStore
@@ -61,55 +57,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-
-data class QueueToastEvent(
-    val id: Long,
-    val trackTitle: String,
-)
-
-data class PlayerUiState(
-    val homeSections: List<YouTubeHomeSection> = emptyList(),
-    val isLoadingHome: Boolean = false,
-    val homeErrorMessage: String? = null,
-    val selectedMoodId: String = "all",
-    val searchSuggestions: List<String> = emptyList(),
-    val searchResults: List<YouTubeSearchItem> = emptyList(),
-    val spotifyResults: List<PlatformTrack> = emptyList(),
-    val isSearchingSpotify: Boolean = false,
-    val spotifyErrorMessage: String? = null,
-    val isSearchingCatalog: Boolean = false,
-    val hasSearchedCatalog: Boolean = false,
-    val resolvingVideoId: String? = null,
-    val onlineTracks: List<Track> = emptyList(),
-    val onlineQualityByTrackId: Map<Long, String> = emptyMap(),
-    val likedTracks: List<SavedTrack> = emptyList(),
-    val playlists: List<UserPlaylist> = emptyList(),
-    val recentTracks: List<SavedTrack> = emptyList(),
-    val savedArtists: List<SavedArtist> = emptyList(),
-    val currentSavedTrack: SavedTrack? = null,
-    val isCurrentTrackLiked: Boolean = false,
-    val isSearchingOnline: Boolean = false,
-    val onlineErrorMessage: String? = null,
-    val currentTrack: Track? = null,
-    val lyrics: TrackLyrics? = null,
-    val isLoadingLyrics: Boolean = false,
-    val lyricsOffsetMs: Long = 0L,
-    val listeningStats: ListeningStatsSnapshot = ListeningStatsSnapshot(),
-    val equalizerState: EqualizerUiState = EqualizerUiState(),
-    val audioPreferences: AudioPreferences = AudioPreferences(),
-    val downloadedTracks: List<DownloadedTrack> = emptyList(),
-    val downloadingVideoId: String? = null,
-    val queueEntries: List<QueueEntry> = emptyList(),
-    val queueIndex: Int = -1,
-    val manualQueueCount: Int = 0,
-    val queueToastEvent: QueueToastEvent? = null,
-    val sleepTimerRemainingMs: Long? = null,
-    val isPlaying: Boolean = false,
-    val positionMs: Long = 0L,
-    val durationMs: Long = 0L,
-    val isShuffleEnabled: Boolean = false,
-    val repeatMode: Int = Player.REPEAT_MODE_OFF,
-)
 
 class PlayerViewModel(
     private val appContext: Context,
@@ -275,32 +222,11 @@ class PlayerViewModel(
                 val probed = if (cfg.probeSucceeded) "ok" else "unprobed"
                 "[${cfg.clientTag}/$mode/$probed]"
             }
-            val deepestCause = generateSequence<Throwable>(error) { it.cause }.lastOrNull()
-            val causeDetail = deepestCause?.let { cause ->
-                val message = cause.message?.trim()?.takeIf { msg -> msg.isNotEmpty() }
-                message ?: buildString {
-                    append(cause.javaClass.simpleName)
-                    cause.stackTrace.firstOrNull()?.let { frame ->
-                        append(" @ ")
-                        append(frame.className.substringAfterLast('.'))
-                        append('.')
-                        append(frame.methodName)
-                        append(':')
-                        append(frame.lineNumber)
-                    }
-                }
-            }?.take(140)
-            val diagnostic = buildString {
-                if (streamMeta != null) {
-                    append(streamMeta)
-                    append(" ")
-                }
-                append(error.errorCodeName)
-                if (causeDetail != null) {
-                    append(": ")
-                    append(causeDetail)
-                }
-            }
+            val diagnostic = PlaybackErrorFormatter.describe(
+                errorCodeName = error.errorCodeName,
+                streamMeta = streamMeta,
+                causeDetail = PlaybackErrorFormatter.causeDetail(error),
+            )
             _uiState.update {
                 it.copy(
                     isPlaying = false,
@@ -511,15 +437,12 @@ class PlayerViewModel(
 
     fun playQueueIndex(index: Int) {
         if (index !in playbackQueue.indices) return
-        manualQueueCount = if (index > queueIndex) {
-            (manualQueueCount - (index - queueIndex)).coerceAtLeast(0)
-        } else {
-            0
-        }
-        queueIndex = index
-        visitedQueueIndices.add(index)
+        applyQueueState(
+            PlaybackQueueLogic.selectIndex(playbackQueue, queueIndex, manualQueueCount, index),
+        )
+        visitedQueueIndices.add(queueIndex)
         publishQueueState()
-        val target = playbackQueue[index]
+        val target = playbackQueue[queueIndex]
         resolveAndPlayOnline(
             queryOrUrl = target.videoId,
             targetVideoId = target.videoId,
@@ -535,9 +458,7 @@ class PlayerViewModel(
             manualQueueCount = manualQueueCount,
             entry = entry,
         )
-        playbackQueue = result.queue
-        queueIndex = result.currentIndex
-        manualQueueCount = result.manualQueueCount
+        applyQueueState(result)
         clearPreloadedTrack()
         val (cleanTitle, _) = LyricsParser.cleanQueryMetadata(entry.title, entry.artist)
         val displayTitle = cleanTitle.ifBlank { entry.title.trim() }
@@ -561,9 +482,7 @@ class PlayerViewModel(
             currentIndex = queueIndex,
             manualQueueCount = manualQueueCount,
         )
-        playbackQueue = result.queue
-        queueIndex = result.currentIndex
-        manualQueueCount = result.manualQueueCount
+        applyQueueState(result)
         clearPreloadedTrack()
         publishQueueState()
     }
@@ -580,33 +499,26 @@ class PlayerViewModel(
 
     fun removeFromQueue(index: Int) {
         if (index !in playbackQueue.indices || index == queueIndex) return
-        if (index in (queueIndex + 1)..(queueIndex + manualQueueCount)) {
-            manualQueueCount = (manualQueueCount - 1).coerceAtLeast(0)
-        }
-        val mutable = playbackQueue.toMutableList()
-        mutable.removeAt(index)
-        playbackQueue = mutable
-        if (index < queueIndex) {
-            queueIndex -= 1
-        }
+        applyQueueState(
+            PlaybackQueueLogic.removeAt(playbackQueue, queueIndex, manualQueueCount, index),
+        )
         clearPreloadedTrack()
         publishQueueState()
     }
 
     fun moveQueueItem(fromIndex: Int, toIndex: Int) {
         if (fromIndex !in playbackQueue.indices || toIndex !in playbackQueue.indices || fromIndex == toIndex) return
-        val mutable = playbackQueue.toMutableList()
-        val moved = mutable.removeAt(fromIndex)
-        mutable.add(toIndex, moved)
-        playbackQueue = mutable
-        queueIndex = when {
-            queueIndex == fromIndex -> toIndex
-            fromIndex < queueIndex && toIndex >= queueIndex -> queueIndex - 1
-            fromIndex > queueIndex && toIndex <= queueIndex -> queueIndex + 1
-            else -> queueIndex
-        }
+        applyQueueState(
+            PlaybackQueueLogic.move(playbackQueue, queueIndex, manualQueueCount, fromIndex, toIndex),
+        )
         clearPreloadedTrack()
         publishQueueState()
+    }
+
+    private fun applyQueueState(state: QueueState) {
+        playbackQueue = state.queue
+        queueIndex = state.currentIndex
+        manualQueueCount = state.manualQueueCount
     }
 
     private fun publishQueueState() {
@@ -1497,13 +1409,10 @@ class PlayerViewModel(
 
     private fun seedPlaybackQueue(entries: List<QueueEntry>, activeVideoId: String) {
         clearPreloadedTrack()
-        val deduped = PlaybackQueueLogic.deduplicateQueue(entries)
-        playbackQueue = deduped
-        val foundIdx = deduped.indexOfFirst { it.videoId == activeVideoId }
-        queueIndex = if (foundIdx >= 0) foundIdx else 0
-        manualQueueCount = 0
+        val seeded = PlaybackQueueLogic.seed(entries, activeVideoId)
+        applyQueueState(QueueState(seeded.queue, seeded.currentIndex, manualQueueCount = 0))
         visitedQueueIndices.clear()
-        if (queueIndex in deduped.indices) {
+        if (queueIndex in seeded.queue.indices) {
             visitedQueueIndices.add(queueIndex)
         }
         publishQueueState()
@@ -1624,18 +1533,13 @@ class PlayerViewModel(
         return true
     }
 
-    private fun peekNextQueueIndex(): Int? {
-        if (manualQueueCount > 0 && queueIndex + 1 in playbackQueue.indices) {
-            return queueIndex + 1
-        }
-        if (appShuffleEnabled || appRepeatMode == Player.REPEAT_MODE_ONE) return null
-        val next = queueIndex + 1
-        return when {
-            next in playbackQueue.indices -> next
-            appRepeatMode == Player.REPEAT_MODE_ALL && playbackQueue.isNotEmpty() -> 0
-            else -> null
-        }
-    }
+    private fun peekNextQueueIndex(): Int? = PlaybackQueueLogic.peekNextIndex(
+        queueSize = playbackQueue.size,
+        currentIndex = queueIndex,
+        manualQueueCount = manualQueueCount,
+        isShuffleEnabled = appShuffleEnabled,
+        repeatMode = toLogicRepeatMode(appRepeatMode),
+    )
 
     private fun maybePreloadNextTrack(positionMs: Long, durationMs: Long) {
         if (!_uiState.value.audioPreferences.gaplessEnabled || durationMs <= 0L) return
