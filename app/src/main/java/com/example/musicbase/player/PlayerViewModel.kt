@@ -20,8 +20,6 @@ import androidx.media3.session.SessionToken
 import com.example.musicbase.R
 import com.example.musicbase.data.Track
 import com.example.musicbase.data.library.SavedTrack
-import com.example.musicbase.data.library.UserLibraryLogic
-import com.example.musicbase.data.library.UserLibrarySnapshot
 import com.example.musicbase.data.library.UserLibraryStore
 import com.example.musicbase.data.lyrics.LyricsClient
 import com.example.musicbase.data.lyrics.LyricsParser
@@ -47,7 +45,6 @@ import com.example.musicbase.data.youtube.YouTubeTrackResult
 import com.google.common.util.concurrent.ListenableFuture
 import java.util.Calendar
 import java.util.Locale
-import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -94,6 +91,7 @@ class PlayerViewModel(
         appContext = appContext,
         onPlayDirect = { query -> resolveAndPlayOnline(query) },
     )
+    private val library = LibraryController(viewModelScope, _uiState, userLibraryStore)
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
@@ -112,7 +110,6 @@ class PlayerViewModel(
     private val manualQueueCount: Int get() = queue.manualCount
     private var queueToastSeq: Long = 0L
     private val playedVideoIds = HashSet<String>()
-    private val savedTrackById = HashMap<Long, SavedTrack>()
     private val fallbackStreamsByTrackId = HashMap<Long, List<YouTubeAudioStream>>()
     private val downloads = DownloadController(
         scope = viewModelScope,
@@ -200,7 +197,7 @@ class PlayerViewModel(
                 !playbackCache.isCacheBypassed()
             ) {
                 playbackCache.bypassCache()
-                val videoId = savedTrackById[activeTrack.id]?.videoId
+                val videoId = library.trackFor(activeTrack.id)?.videoId
                 if (!videoId.isNullOrBlank() && streamRefreshJob?.isActive != true) {
                     streamRefreshJob = viewModelScope.launch {
                         refreshStreamsAndResume(activeTrack.id, videoId, state.positionMs)
@@ -209,7 +206,7 @@ class PlayerViewModel(
                 }
             }
             if (activeTrack != null && fallbackEnabled) {
-                val savedVideoId = savedTrackById[activeTrack.id]?.videoId
+                val savedVideoId = library.trackFor(activeTrack.id)?.videoId
                 val attempts = streamRefreshAttemptsByTrackId[activeTrack.id] ?: 0
                 // URL googlevideo bisa kedaluwarsa/ditolak di tengah lagu. Resolve ulang
                 // sekali dan lanjutkan dari posisi terakhir, bukan mengulang dari 0 detik.
@@ -254,7 +251,7 @@ class PlayerViewModel(
             onSkipPrevious = ::skipPrevious,
         )
         connectToService()
-        loadUserLibrary()
+        library.load()
         loadListeningStats()
         downloads.load()
         viewModelScope.launch { playbackCache.cleanupExpired() }
@@ -441,17 +438,11 @@ class PlayerViewModel(
     }
 
     fun clearRecentHistory() {
-        persistLibrary { snapshot ->
-            snapshot.copy(recentTracks = emptyList())
-        }
+        library.clearRecentHistory()
     }
 
     fun removeRecentTrack(videoId: String) {
-        persistLibrary { snapshot ->
-            snapshot.copy(
-                recentTracks = UserLibraryLogic.removeTrackById(snapshot.recentTracks, videoId),
-            )
-        }
+        library.removeRecentTrack(videoId)
     }
 
     fun clearListeningStats() {
@@ -486,123 +477,37 @@ class PlayerViewModel(
         sleepTimer.setMinutes(minutes)
     }
 
-    private fun loadUserLibrary() {
-        viewModelScope.launch {
-            val snapshot = userLibraryStore.load()
-            indexSavedTracks(snapshot)
-            applyLibrarySnapshot(snapshot)
-        }
-    }
-
-    private fun indexSavedTracks(snapshot: UserLibrarySnapshot) {
-        snapshot.likedTracks.forEach { saved ->
-            savedTrackById[YouTubeMusicParser.toStableNegativeTrackId(saved.videoId)] = saved
-        }
-        snapshot.recentTracks.forEach { saved ->
-            savedTrackById[YouTubeMusicParser.toStableNegativeTrackId(saved.videoId)] = saved
-        }
-        snapshot.playlists.forEach { playlist ->
-            playlist.tracks.forEach { saved ->
-                savedTrackById[YouTubeMusicParser.toStableNegativeTrackId(saved.videoId)] = saved
-            }
-        }
-    }
-
-    private fun applyLibrarySnapshot(snapshot: UserLibrarySnapshot) {
-        val artists = UserLibraryLogic.extractDistinctArtists(snapshot)
-        _uiState.update { state ->
-            val currentSaved = state.currentTrack?.let { savedTrackById[it.id] } ?: state.currentSavedTrack
-            val isLiked = currentSaved != null && snapshot.likedTracks.any { it.videoId == currentSaved.videoId }
-            state.copy(
-                likedTracks = snapshot.likedTracks,
-                playlists = snapshot.playlists,
-                recentTracks = snapshot.recentTracks,
-                savedArtists = artists,
-                currentSavedTrack = currentSaved,
-                isCurrentTrackLiked = isLiked,
-            )
-        }
-    }
-
-    private fun persistLibrary(transform: (UserLibrarySnapshot) -> UserLibrarySnapshot) {
-        val currentState = _uiState.value
-        val before = UserLibrarySnapshot(
-            likedTracks = currentState.likedTracks,
-            playlists = currentState.playlists,
-            recentTracks = currentState.recentTracks,
-        )
-        val after = transform(before)
-        indexSavedTracks(after)
-        applyLibrarySnapshot(after)
-        viewModelScope.launch {
-            userLibraryStore.save(after)
-        }
-    }
-
     fun toggleLikeCurrentTrack() {
-        val saved = _uiState.value.currentSavedTrack ?: return
-        toggleLikeSavedTrack(saved)
+        library.toggleLikeCurrentTrack()
     }
 
     fun toggleLikeSavedTrack(track: SavedTrack) {
-        val now = System.currentTimeMillis()
-        persistLibrary { snapshot ->
-            snapshot.copy(
-                likedTracks = UserLibraryLogic.toggleLiked(snapshot.likedTracks, track, now),
-            )
-        }
+        library.toggleLikeSavedTrack(track)
     }
 
     fun createPlaylist(name: String) {
-        val trimmed = name.trim()
-        if (trimmed.isEmpty()) return
-        val now = System.currentTimeMillis()
-        val id = UUID.randomUUID().toString()
-        persistLibrary { snapshot ->
-            snapshot.copy(
-                playlists = UserLibraryLogic.createPlaylist(snapshot.playlists, trimmed, id, now),
-            )
-        }
+        library.createPlaylist(name)
     }
 
     fun deletePlaylist(playlistId: String) {
-        persistLibrary { snapshot ->
-            snapshot.copy(
-                playlists = UserLibraryLogic.deletePlaylist(snapshot.playlists, playlistId),
-            )
-        }
+        library.deletePlaylist(playlistId)
     }
 
     fun addTrackToPlaylist(playlistId: String, track: SavedTrack) {
-        val now = System.currentTimeMillis()
-        persistLibrary { snapshot ->
-            snapshot.copy(
-                playlists = UserLibraryLogic.addTrackToPlaylist(snapshot.playlists, playlistId, track, now),
-            )
-        }
+        library.addTrackToPlaylist(playlistId, track)
     }
 
     fun addCurrentTrackToPlaylist(playlistId: String) {
-        val saved = _uiState.value.currentSavedTrack ?: return
-        addTrackToPlaylist(playlistId, saved)
+        library.addCurrentTrackToPlaylist(playlistId)
     }
 
     fun removeTrackFromPlaylist(playlistId: String, videoId: String) {
-        persistLibrary { snapshot ->
-            snapshot.copy(
-                playlists = UserLibraryLogic.removeTrackFromPlaylist(snapshot.playlists, playlistId, videoId),
-            )
-        }
+        library.removeTrackFromPlaylist(playlistId, videoId)
     }
 
     fun playSavedTrack(track: SavedTrack) {
         val state = _uiState.value
-        val contextTracks = state.playlists
-            .firstOrNull { playlist -> playlist.tracks.any { it.videoId == track.videoId } }
-            ?.tracks
-            ?: state.likedTracks.takeIf { list -> list.any { it.videoId == track.videoId } }
-            ?: state.recentTracks.takeIf { list -> list.any { it.videoId == track.videoId } }
-            ?: emptyList()
+        val contextTracks = library.contextTracks(track.videoId)
 
         val entries = buildList {
             if (contextTracks.isNotEmpty()) {
@@ -834,7 +739,7 @@ class PlayerViewModel(
                     thumbnailUrl = result.thumbnail,
                     addedAtMs = now,
                 )
-                savedTrackById[trackId] = savedTrack
+                library.remember(savedTrack)
                 fallbackStreamsByTrackId[trackId] = orderedStreams
                 streamAttemptByTrackId[trackId] = 0
                 streamRefreshAttemptsByTrackId[trackId] = 0
@@ -888,11 +793,7 @@ class PlayerViewModel(
                     )
                 }
 
-                persistLibrary { snapshot ->
-                    snapshot.copy(
-                        recentTracks = UserLibraryLogic.recordRecent(snapshot.recentTracks, savedTrack, now),
-                    )
-                }
+                library.recordRecent(savedTrack, now)
 
                 val (cleanTitle, cleanArtist) = LyricsParser.cleanQueryMetadata(result.title, result.artist)
                 val currentHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
@@ -960,7 +861,7 @@ class PlayerViewModel(
             thumbnailUrl = thumbnailUrl,
             addedAtMs = now,
         )
-        savedTrackById[trackId] = savedTrack
+        library.remember(savedTrack)
         fallbackStreamsByTrackId.remove(trackId)
         streamAttemptByTrackId[trackId] = 0
         streamRefreshAttemptsByTrackId[trackId] = 0
@@ -984,11 +885,7 @@ class PlayerViewModel(
                 onlineErrorMessage = null,
             )
         }
-        persistLibrary { snapshot ->
-            snapshot.copy(
-                recentTracks = UserLibraryLogic.recordRecent(snapshot.recentTracks, savedTrack, now),
-            )
-        }
+        library.recordRecent(savedTrack, now)
         val currentHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         val nextStats = ListeningStatsLogic.recordPlay(
             snapshot = _uiState.value.listeningStats,
@@ -1204,7 +1101,7 @@ class PlayerViewModel(
 
         streamAttemptByTrackId[trackId] = nextIndex
         val fallbackStream = streams[nextIndex]
-        val fallbackVideoId = savedTrackById[trackId]?.videoId
+        val fallbackVideoId = library.trackFor(trackId)?.videoId
         val updatedTrack = activeTrack.copy(
             uri = Uri.parse(fallbackStream.url),
             cacheKey = fallbackVideoId?.let { playbackCache.cacheKeyFor(it, fallbackStream) },
@@ -1457,7 +1354,7 @@ class PlayerViewModel(
         val mediaController = controller ?: return
         val activeItem = mediaController.currentMediaItem
         val currentTrack = resolveTrack(activeItem)
-        val currentSaved = currentTrack?.let { savedTrackById[it.id] }
+        val currentSaved = currentTrack?.let { library.trackFor(it.id) }
         val duration = resolveDuration(mediaController, currentTrack)
         val position = mediaController.currentPosition.coerceAtLeast(0L)
 
@@ -1512,6 +1409,7 @@ class PlayerViewModel(
 
     override fun onCleared() {
         search.cancel()
+        library.cancel()
         searchOnlineJob?.cancel()
         autoAdvanceJob?.cancel()
         preloadJob?.cancel()
