@@ -152,10 +152,8 @@ fun LibraryScreen(
     onClearSearch: () -> Unit,
     onYouTubeItemClick: (YouTubeSearchItem) -> Unit,
     onPlatformTrackClick: (PlatformTrack) -> Unit,
-    onPlaySearchHistoryTrack: (SavedTrack) -> Unit,
-    onRemoveSearchHistoryItem: (String) -> Unit,
-    onClearSearchHistory: () -> Unit,
     onPlaySavedTrack: (SavedTrack) -> Unit,
+    onRemoveRecentTrack: (String) -> Unit,
     onPlayDownloadedTrack: (DownloadedTrack) -> Unit,
     onDeleteDownloadedTrack: (String) -> Unit,
     onToggleLikeCurrent: () -> Unit,
@@ -350,9 +348,9 @@ fun LibraryScreen(
                         uiState = uiState,
                         onYouTubeItemClick = onYouTubeItemClick,
                         onPlatformTrackClick = onPlatformTrackClick,
-                        onPlaySearchHistoryTrack = onPlaySearchHistoryTrack,
-                        onRemoveSearchHistoryItem = onRemoveSearchHistoryItem,
-                        onClearSearchHistory = onClearSearchHistory,
+                        onPlaySavedTrack = onPlaySavedTrack,
+                        onRemoveRecentTrack = onRemoveRecentTrack,
+                        onClearHistory = onClearHistory,
                         onAddToQueue = onAddToQueue,
                         onAddTrackToPlaylist = onAddTrackToPlaylist,
                         onCreatePlaylist = onCreatePlaylist,
@@ -1428,9 +1426,9 @@ private fun SearchTabContent(
     uiState: PlayerUiState,
     onYouTubeItemClick: (YouTubeSearchItem) -> Unit,
     onPlatformTrackClick: (PlatformTrack) -> Unit,
-    onPlaySearchHistoryTrack: (SavedTrack) -> Unit,
-    onRemoveSearchHistoryItem: (String) -> Unit,
-    onClearSearchHistory: () -> Unit,
+    onPlaySavedTrack: (SavedTrack) -> Unit,
+    onRemoveRecentTrack: (String) -> Unit,
+    onClearHistory: () -> Unit,
     onAddToQueue: (QueueEntry) -> Unit,
     onAddTrackToPlaylist: (playlistId: String, track: SavedTrack) -> Unit,
     onCreatePlaylist: (String) -> Unit,
@@ -1901,7 +1899,7 @@ private fun SearchTabContent(
                         }
                     }
 
-                    query.isBlank() && uiState.searchHistory.isNotEmpty() -> {
+                    query.isBlank() && uiState.recentTracks.isNotEmpty() -> {
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(top = 6.dp, bottom = bottomContentPadding),
@@ -1922,7 +1920,7 @@ private fun SearchTabContent(
                             }
 
                             items(
-                                items = uiState.searchHistory,
+                                items = uiState.recentTracks.take(20),
                                 key = { saved -> "recent_search_${saved.videoId}" },
                             ) { saved ->
                                 val trackId = YouTubeMusicParser.toStableNegativeTrackId(saved.videoId)
@@ -1948,10 +1946,10 @@ private fun SearchTabContent(
                                         isResolving = uiState.resolvingVideoId == saved.videoId,
                                         onClick = {
                                             focusManager.clearFocus()
-                                            onPlaySearchHistoryTrack(saved)
+                                            onPlaySavedTrack(saved)
                                         },
                                         onAddClick = { pendingPlaylistTrack = saved },
-                                        onRemoveClick = { onRemoveSearchHistoryItem(saved.videoId) },
+                                        onRemoveClick = { onRemoveRecentTrack(saved.videoId) },
                                     )
                                 }
                             }
@@ -1971,7 +1969,7 @@ private fun SearchTabContent(
                                                 color = Color.White.copy(alpha = 0.36f),
                                                 shape = CircleShape,
                                             )
-                                            .clickable(onClick = onClearSearchHistory)
+                                            .clickable(onClick = onClearHistory)
                                             .padding(horizontal = 22.dp, vertical = 10.dp),
                                         contentAlignment = Alignment.Center,
                                     ) {

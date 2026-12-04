@@ -26,7 +26,6 @@ data class UserLibrarySnapshot(
     val likedTracks: List<SavedTrack> = emptyList(),
     val playlists: List<UserPlaylist> = emptyList(),
     val recentTracks: List<SavedTrack> = emptyList(),
-    val searchHistory: List<SavedTrack> = emptyList(),
 )
 
 object UserLibraryLogic {

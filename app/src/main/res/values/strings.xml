@@ -38,7 +38,7 @@
 
     <string name="search_browse_title">Jelajahi suasana &amp; genre</string>
     <string name="search_results_header">Hasil pencarian</string>
-    <string name="search_recent_title">Pencarian terakhir</string>
+    <string name="search_recent_title">Baru Diputar</string>
     <string name="search_clear_recent">Hapus pencarian terakhir</string>
     <string name="cd_remove_recent_search">Hapus dari pencarian terakhir</string>
     <string name="search_action_go">Cari</string>
