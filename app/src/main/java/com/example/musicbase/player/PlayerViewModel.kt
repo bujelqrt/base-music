@@ -71,12 +71,12 @@ class PlayerViewModel(
     private val platformCatalog: SpotifyCatalog,
 ) : ViewModel() {
 
-    private var defaultHomeCache: List<YouTubeHomeSection> =
+    private val initialHomeSections: List<YouTubeHomeSection> =
         homeFeedCacheStore.loadCachedOrDefaultSync()
 
     private val _uiState = MutableStateFlow(
         PlayerUiState(
-            homeSections = defaultHomeCache,
+            homeSections = initialHomeSections,
             audioPreferences = audioSettingsStore.load(),
         ),
     )
@@ -84,22 +84,27 @@ class PlayerViewModel(
 
     private val lyrics = LyricsController(viewModelScope, _uiState, lyricsClient)
     private val sleepTimer = SleepTimerController(viewModelScope, _uiState) { controller?.pause() }
+    private val search = SearchController(
+        scope = viewModelScope,
+        state = _uiState,
+        initialHomeCache = initialHomeSections,
+        youTubeMusicClient = youTubeMusicClient,
+        platformCatalog = platformCatalog,
+        homeFeedCacheStore = homeFeedCacheStore,
+        appContext = appContext,
+        onPlayDirect = { query -> resolveAndPlayOnline(query) },
+    )
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
     private var pendingPlayOnlineIndex: Int? = null
     private var isNowPlayingVisible: Boolean = false
     private var positionPollingJob: Job? = null
-    private var homeFeedJob: Job? = null
-    private var searchSuggestJob: Job? = null
-    private var searchCatalogJob: Job? = null
-    private var spotifySearchJob: Job? = null
     private var searchOnlineJob: Job? = null
     private var autoAdvanceJob: Job? = null
     private var downloadJob: Job? = null
     private val equalizerManager = AudioEqualizerManager()
     private var lastAutoEndedTrackId: Long? = null
-    private var hasRefreshedHomeFromNetwork: Boolean = false
     private var appShuffleEnabled: Boolean = false
     private var appRepeatMode: Int = Player.REPEAT_MODE_OFF
     private val queue = PlaybackQueueController()
@@ -725,284 +730,23 @@ class PlayerViewModel(
     }
 
     fun loadHomeFeed(forceRefresh: Boolean = false) {
-        val current = _uiState.value
-        if (!forceRefresh && hasRefreshedHomeFromNetwork && defaultHomeCache.isNotEmpty() && current.selectedMoodId == "all") {
-            _uiState.update {
-                it.copy(
-                    homeSections = defaultHomeCache,
-                    isLoadingHome = false,
-                    homeErrorMessage = null,
-                )
-            }
-            return
-        }
-        if (current.isLoadingHome && !forceRefresh) return
-
-        val showSpinner = current.homeSections.isEmpty()
-        homeFeedJob?.cancel()
-        homeFeedJob = viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    selectedMoodId = "all",
-                    isLoadingHome = showSpinner,
-                    homeErrorMessage = null,
-                )
-            }
-            try {
-                val sections = youTubeMusicClient.loadHomeSections()
-                defaultHomeCache = sections
-                hasRefreshedHomeFromNetwork = true
-                homeFeedCacheStore.save(sections)
-                if (_uiState.value.selectedMoodId == "all") {
-                    _uiState.update {
-                        it.copy(
-                            homeSections = sections,
-                            isLoadingHome = false,
-                            homeErrorMessage = null,
-                        )
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                _uiState.update { state ->
-                    state.copy(
-                        isLoadingHome = false,
-                        homeErrorMessage = if (state.homeSections.isEmpty()) {
-                            appContext.getString(R.string.home_error_load)
-                        } else {
-                            null
-                        },
-                    )
-                }
-            }
-        }
+        search.loadHomeFeed(forceRefresh)
     }
 
     fun selectMood(moodId: String, moodTitle: String, query: String?) {
-        val isToggleOff = moodId != "all" && _uiState.value.selectedMoodId == moodId
-        if (moodId == "all" || query == null || isToggleOff) {
-            homeFeedJob?.cancel()
-            _uiState.update {
-                it.copy(
-                    selectedMoodId = "all",
-                    homeSections = defaultHomeCache,
-                    isLoadingHome = false,
-                    homeErrorMessage = null,
-                )
-            }
-            if (!hasRefreshedHomeFromNetwork) {
-                loadHomeFeed(forceRefresh = false)
-            }
-            return
-        }
-
-        homeFeedJob?.cancel()
-        homeFeedJob = viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    selectedMoodId = moodId,
-                    isLoadingHome = true,
-                    homeErrorMessage = null,
-                )
-            }
-            try {
-                val items = youTubeMusicClient.searchTracks(
-                    query = query,
-                    limit = 14,
-                    shortSongsOnly = true,
-                )
-                val sections = if (items.isNotEmpty()) {
-                    listOf(YouTubeHomeSection(id = moodId, title = moodTitle, items = items))
-                } else {
-                    emptyList()
-                }
-                _uiState.update {
-                    it.copy(
-                        homeSections = sections,
-                        isLoadingHome = false,
-                        homeErrorMessage = if (sections.isEmpty()) {
-                            appContext.getString(R.string.search_empty_results)
-                        } else {
-                            null
-                        },
-                    )
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                _uiState.update {
-                    it.copy(
-                        isLoadingHome = false,
-                        homeErrorMessage = appContext.getString(R.string.home_error_load),
-                    )
-                }
-            }
-        }
+        search.selectMood(moodId, moodTitle, query)
     }
 
     fun onSearchQueryTyping(rawQuery: String) {
-        val trimmed = rawQuery.trim()
-        if (trimmed.isEmpty()) {
-            clearSearch()
-            return
-        }
-        if (YouTubeMusicParser.extractVideoId(trimmed) != null) {
-            searchSuggestJob?.cancel()
-            searchCatalogJob?.cancel()
-            spotifySearchJob?.cancel()
-            _uiState.update {
-                it.copy(
-                    searchSuggestions = emptyList(),
-                    isSearchingCatalog = false,
-                    isSearchingSpotify = false,
-                    spotifyResults = emptyList(),
-                )
-            }
-            return
-        }
-
-        if (trimmed.length >= MIN_SPOTIFY_QUERY_LENGTH) {
-            startSpotifySearch(trimmed, limit = 8)
-        }
-
-        searchSuggestJob?.cancel()
-        searchSuggestJob = viewModelScope.launch {
-            delay(170L)
-            val suggestions = youTubeMusicClient.fetchSearchSuggestions(trimmed, limit = 5)
-            _uiState.update { it.copy(searchSuggestions = suggestions) }
-        }
-
-        searchCatalogJob?.cancel()
-        searchCatalogJob = viewModelScope.launch {
-            delay(320L)
-            _uiState.update {
-                it.copy(
-                    isSearchingCatalog = true,
-                    hasSearchedCatalog = true,
-                    onlineErrorMessage = null,
-                )
-            }
-            try {
-                val results = youTubeMusicClient.searchTracks(
-                    query = trimmed,
-                    limit = 10,
-                    shortSongsOnly = false,
-                )
-                _uiState.update {
-                    it.copy(
-                        searchResults = results,
-                        isSearchingCatalog = false,
-                        onlineErrorMessage = null,
-                    )
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                _uiState.update { it.copy(isSearchingCatalog = false) }
-            }
-        }
+        search.onSearchQueryTyping(rawQuery)
     }
 
     fun searchCatalog(queryOrUrl: String) {
-        val trimmed = queryOrUrl.trim()
-        if (trimmed.isEmpty()) {
-            clearSearch()
-            return
-        }
-
-        searchSuggestJob?.cancel()
-        if (YouTubeMusicParser.extractVideoId(trimmed) != null) {
-            _uiState.update { it.copy(searchSuggestions = emptyList()) }
-            resolveAndPlayOnline(trimmed)
-            return
-        }
-
-        if (trimmed.length >= MIN_SPOTIFY_QUERY_LENGTH) {
-            startSpotifySearch(trimmed, limit = 10)
-        }
-
-        searchCatalogJob?.cancel()
-        searchCatalogJob = viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    searchSuggestions = emptyList(),
-                    isSearchingCatalog = true,
-                    hasSearchedCatalog = true,
-                    onlineErrorMessage = null,
-                )
-            }
-            try {
-                val results = youTubeMusicClient.searchTracks(
-                    query = trimmed,
-                    limit = 15,
-                    shortSongsOnly = false,
-                )
-                _uiState.update {
-                    it.copy(
-                        searchResults = results,
-                        isSearchingCatalog = false,
-                        onlineErrorMessage = null,
-                    )
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        isSearchingCatalog = false,
-                        onlineErrorMessage = e.message?.takeIf { msg -> msg.isNotBlank() }
-                            ?: appContext.getString(R.string.youtube_error_generic),
-                    )
-                }
-            }
-        }
+        search.searchCatalog(queryOrUrl)
     }
 
     fun clearSearch() {
-        searchSuggestJob?.cancel()
-        searchCatalogJob?.cancel()
-        spotifySearchJob?.cancel()
-        _uiState.update {
-            it.copy(
-                searchSuggestions = emptyList(),
-                searchResults = emptyList(),
-                spotifyResults = emptyList(),
-                isSearchingSpotify = false,
-                spotifyErrorMessage = null,
-                isSearchingCatalog = false,
-                hasSearchedCatalog = false,
-                onlineErrorMessage = null,
-            )
-        }
-    }
-
-    private fun startSpotifySearch(query: String, limit: Int) {
-        spotifySearchJob?.cancel()
-        spotifySearchJob = viewModelScope.launch {
-            delay(SPOTIFY_SEARCH_DEBOUNCE_MS)
-            _uiState.update { it.copy(isSearchingSpotify = true, spotifyErrorMessage = null) }
-            try {
-                val results = platformCatalog.search(query, limit)
-                _uiState.update {
-                    it.copy(
-                        spotifyResults = results,
-                        isSearchingSpotify = false,
-                        spotifyErrorMessage = null,
-                    )
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        spotifyResults = emptyList(),
-                        isSearchingSpotify = false,
-                        spotifyErrorMessage = e.message?.takeIf { msg -> msg.isNotBlank() },
-                    )
-                }
-            }
-        }
+        search.clearSearch()
     }
 
     fun adjustLyricsOffset(deltaMs: Long) {
@@ -1845,9 +1589,7 @@ class PlayerViewModel(
     }
 
     override fun onCleared() {
-        homeFeedJob?.cancel()
-        searchSuggestJob?.cancel()
-        searchCatalogJob?.cancel()
+        search.cancel()
         searchOnlineJob?.cancel()
         autoAdvanceJob?.cancel()
         preloadJob?.cancel()
@@ -1873,8 +1615,6 @@ class PlayerViewModel(
         private const val PLAYBACK_HEALTHY_AFTER_MS = 5_000L
         private const val DOWNLOAD_ATTEMPTS = 2
         private const val DOWNLOAD_RETRY_DELAY_MS = 600L
-        private const val MIN_SPOTIFY_QUERY_LENGTH = 2
-        private const val SPOTIFY_SEARCH_DEBOUNCE_MS = 650L
 
         fun provideFactory(
             appContext: Context,
