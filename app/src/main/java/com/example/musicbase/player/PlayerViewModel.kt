@@ -30,10 +30,7 @@ import com.example.musicbase.data.platform.SpotifyCatalog
 import com.example.musicbase.data.settings.AudioQuality
 import com.example.musicbase.data.settings.AudioQualitySelector
 import com.example.musicbase.data.settings.AudioSettingsStore
-import com.example.musicbase.data.stats.ListeningStatsLogic
-import com.example.musicbase.data.stats.ListeningStatsSnapshot
 import com.example.musicbase.data.stats.ListeningStatsStore
-import com.example.musicbase.data.stats.VinylMilestoneLogic
 import com.example.musicbase.data.youtube.HomeFeedCacheStore
 import com.example.musicbase.data.youtube.YouTubeAudioStream
 import com.example.musicbase.data.youtube.YouTubeHomeSection
@@ -43,7 +40,6 @@ import com.example.musicbase.data.youtube.YouTubeSearchItem
 import com.example.musicbase.data.youtube.YouTubeStreamHeaderRegistry
 import com.example.musicbase.data.youtube.YouTubeTrackResult
 import com.google.common.util.concurrent.ListenableFuture
-import java.util.Calendar
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -92,6 +88,7 @@ class PlayerViewModel(
         onPlayDirect = { query -> resolveAndPlayOnline(query) },
     )
     private val library = LibraryController(viewModelScope, _uiState, userLibraryStore)
+    private val listeningStats = ListeningStatsController(viewModelScope, _uiState, listeningStatsStore)
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
@@ -252,7 +249,7 @@ class PlayerViewModel(
         )
         connectToService()
         library.load()
-        loadListeningStats()
+        listeningStats.load()
         downloads.load()
         viewModelScope.launch { playbackCache.cleanupExpired() }
         equalizerManager.setNormalizeVolume(_uiState.value.audioPreferences.normalizeVolume)
@@ -430,13 +427,6 @@ class PlayerViewModel(
         }
     }
 
-    private fun loadListeningStats() {
-        viewModelScope.launch {
-            val stats = listeningStatsStore.load()
-            _uiState.update { it.copy(listeningStats = stats) }
-        }
-    }
-
     fun clearRecentHistory() {
         library.clearRecentHistory()
     }
@@ -446,11 +436,7 @@ class PlayerViewModel(
     }
 
     fun clearListeningStats() {
-        val empty = ListeningStatsSnapshot()
-        _uiState.update { it.copy(listeningStats = empty) }
-        viewModelScope.launch {
-            listeningStatsStore.save(empty)
-        }
+        listeningStats.clear()
     }
 
     fun refreshEqualizer() {
@@ -796,21 +782,14 @@ class PlayerViewModel(
                 library.recordRecent(savedTrack, now)
 
                 val (cleanTitle, cleanArtist) = LyricsParser.cleanQueryMetadata(result.title, result.artist)
-                val currentHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-                val nextStats = ListeningStatsLogic.recordPlay(
-                    snapshot = _uiState.value.listeningStats,
+                listeningStats.recordPlay(
                     videoId = result.id,
                     title = cleanTitle.ifBlank { result.title },
                     artist = cleanArtist.ifBlank { result.artist },
                     thumbnailUrl = result.thumbnail,
                     durationMs = result.durationSec * 1000L,
                     nowMs = now,
-                    isNightHour = VinylMilestoneLogic.isNightHour(currentHour),
                 )
-                _uiState.update { it.copy(listeningStats = nextStats) }
-                viewModelScope.launch {
-                    listeningStatsStore.save(nextStats)
-                }
 
                 playbackCache.recordResolvedTrack(
                     videoId = result.id,
@@ -886,19 +865,14 @@ class PlayerViewModel(
             )
         }
         library.recordRecent(savedTrack, now)
-        val currentHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        val nextStats = ListeningStatsLogic.recordPlay(
-            snapshot = _uiState.value.listeningStats,
+        listeningStats.recordPlay(
             videoId = videoId,
             title = track.title,
             artist = track.artist,
             thumbnailUrl = thumbnailUrl,
             durationMs = track.durationMs,
             nowMs = now,
-            isNightHour = VinylMilestoneLogic.isNightHour(currentHour),
         )
-        _uiState.update { it.copy(listeningStats = nextStats) }
-        viewModelScope.launch { listeningStatsStore.save(nextStats) }
         playOnlineFromList(0, startPositionMs)
     }
 
@@ -1410,6 +1384,7 @@ class PlayerViewModel(
     override fun onCleared() {
         search.cancel()
         library.cancel()
+        listeningStats.cancel()
         searchOnlineJob?.cancel()
         autoAdvanceJob?.cancel()
         preloadJob?.cancel()
