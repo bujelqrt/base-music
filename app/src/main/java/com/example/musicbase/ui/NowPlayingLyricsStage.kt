@@ -589,5 +589,3 @@ internal fun SleekThinSeekBar(
     }
 }
 
-
-@OptIn(ExperimentalMaterial3Api::class)

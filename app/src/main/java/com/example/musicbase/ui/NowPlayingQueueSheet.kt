@@ -108,6 +108,7 @@ import com.example.musicbase.player.formatDuration
 import java.util.Locale
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun UpNextQueueBottomSheet(
     entries: List<QueueEntry>,
