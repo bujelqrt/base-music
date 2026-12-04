@@ -63,17 +63,6 @@ import com.example.musicbase.player.PlayerUiState
 import com.example.musicbase.player.QueueEntry
 import com.example.musicbase.player.formatDuration
 
-private enum class KoleksiFilter(val labelRes: Int) {
-    ALL(R.string.koleksi_filter_all),
-    DOWNLOADS(R.string.koleksi_filter_downloads),
-    PLAYLISTS(R.string.koleksi_filter_playlists),
-    ARTISTS(R.string.koleksi_filter_artists),
-    RECENT(R.string.koleksi_filter_recent),
-}
-
-private const val DETAIL_LIKED_ID = "__liked__"
-private const val DETAIL_DOWNLOADS_ID = "__downloads__"
-
 
 @Composable
 fun CreatePlaylistDialog(
