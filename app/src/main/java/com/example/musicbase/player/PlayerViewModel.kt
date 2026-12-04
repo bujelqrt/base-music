@@ -3,6 +3,7 @@ package com.example.musicbase.player
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
@@ -230,9 +231,27 @@ class PlayerViewModel(
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            Log.e(TAG, "Player error", error)
             val state = _uiState.value
             val activeTrack = state.currentTrack
             val fallbackEnabled = state.audioPreferences.streamFallbackEnabled
+
+            // ERROR_CODE_FAILED_RUNTIME_CHECK = IllegalStateException/IllegalArgumentException
+            // dari thread playback. Cache Media3 adalah sumber paling baru di jalur ini, jadi
+            // matikan cache lalu ulangi lagu sekali lewat jaringan murni.
+            if (activeTrack != null &&
+                error.errorCode == PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK &&
+                !playbackCache.isCacheBypassed()
+            ) {
+                playbackCache.bypassCache()
+                val videoId = savedTrackById[activeTrack.id]?.videoId
+                if (!videoId.isNullOrBlank() && streamRefreshJob?.isActive != true) {
+                    streamRefreshJob = viewModelScope.launch {
+                        refreshStreamsAndResume(activeTrack.id, videoId, state.positionMs)
+                    }
+                    return
+                }
+            }
             if (activeTrack != null && fallbackEnabled) {
                 val savedVideoId = savedTrackById[activeTrack.id]?.videoId
                 val attempts = streamRefreshAttemptsByTrackId[activeTrack.id] ?: 0
@@ -262,10 +281,21 @@ class PlayerViewModel(
                 val probed = if (cfg.probeSucceeded) "ok" else "unprobed"
                 "[${cfg.clientTag}/$mode/$probed]"
             }
-            val causeDetail = generateSequence<Throwable>(error) { it.cause }
-                .mapNotNull { it.message?.trim()?.takeIf { msg -> msg.isNotEmpty() } }
-                .lastOrNull()
-                ?.take(80)
+            val deepestCause = generateSequence<Throwable>(error) { it.cause }.lastOrNull()
+            val causeDetail = deepestCause?.let { cause ->
+                val message = cause.message?.trim()?.takeIf { msg -> msg.isNotEmpty() }
+                message ?: buildString {
+                    append(cause.javaClass.simpleName)
+                    cause.stackTrace.firstOrNull()?.let { frame ->
+                        append(" @ ")
+                        append(frame.className.substringAfterLast('.'))
+                        append('.')
+                        append(frame.methodName)
+                        append(':')
+                        append(frame.lineNumber)
+                    }
+                }
+            }?.take(140)
             val diagnostic = buildString {
                 if (streamMeta != null) {
                     append(streamMeta)
@@ -1225,7 +1255,7 @@ class PlayerViewModel(
                     return@launch
                 }
 
-                val cachedPlayback = if (!forceOnline) {
+                val cachedPlayback = if (!forceOnline && !playbackCache.isCacheBypassed()) {
                     directVideoId?.let { playbackCache.findPlayable(it) }
                 } else {
                     null
@@ -2063,6 +2093,7 @@ class PlayerViewModel(
     }
 
     companion object {
+        private const val TAG = "PlayerViewModel"
         private const val MAX_STREAM_REFRESH_ATTEMPTS = 1
         private const val PRELOAD_WINDOW_MS = 20_000L
         private const val PLAYBACK_CACHE_PREFETCH_DELAY_MS = 5_000L

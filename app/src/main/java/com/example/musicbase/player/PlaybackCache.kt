@@ -14,6 +14,7 @@ import androidx.media3.datasource.cache.SimpleCache
 import com.example.musicbase.data.youtube.YouTubeAudioStream
 import java.io.File
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -47,14 +48,50 @@ class PlaybackCache(context: Context) {
     private val cache = SimpleCache(cacheDir, LeastRecentlyUsedCacheEvictor(MAX_CACHE_BYTES))
     private val indexLock = Any()
     private val prefetchLock = Mutex()
+    private val cacheBypassed = AtomicBoolean(false)
 
-    private val cacheDataSourceFactory = CacheDataSource.Factory()
+    private val upstreamDataSourceFactory = YouTubeRangeHttpDataSource.Factory()
+    private val cacheKeyFactory = CacheKeyFactory { dataSpec ->
+        dataSpec.key ?: dataSpec.uri.toString()
+    }
+
+    /**
+     * Playback hanya membaca cache. Penulisan dilakukan oleh [prefetch] lewat factory
+     * terpisah supaya penutupan data source saat ganti lagu tidak pernah menulis/commit
+     * cache di tengah playback.
+     */
+    private val readOnlyCacheDataSourceFactory = CacheDataSource.Factory()
         .setCache(cache)
-        .setUpstreamDataSourceFactory(YouTubeRangeHttpDataSource.Factory())
-        .setCacheKeyFactory(CacheKeyFactory { dataSpec -> dataSpec.key ?: dataSpec.uri.toString() })
+        .setUpstreamDataSourceFactory(upstreamDataSourceFactory)
+        .setCacheKeyFactory(cacheKeyFactory)
+        .setCacheWriteDataSinkFactory(null)
         .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
-    val dataSourceFactory: DataSource.Factory = cacheDataSourceFactory
+    private val writeCacheDataSourceFactory = CacheDataSource.Factory()
+        .setCache(cache)
+        .setUpstreamDataSourceFactory(upstreamDataSourceFactory)
+        .setCacheKeyFactory(cacheKeyFactory)
+        .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+
+    /**
+     * Playback normal memakai cache read-only. Bila Media3 melempar error runtime yang berasal
+     * dari cache, [bypassCache] memaksa jalur jaringan murni agar lagu tetap bisa diputar.
+     */
+    private val networkDataSourceFactory = YouTubeRangeHttpDataSource.Factory()
+
+    val dataSourceFactory: DataSource.Factory = DataSource.Factory {
+        if (cacheBypassed.get()) {
+            networkDataSourceFactory.createDataSource()
+        } else {
+            readOnlyCacheDataSourceFactory.createDataSource()
+        }
+    }
+
+    fun bypassCache() {
+        cacheBypassed.set(true)
+    }
+
+    fun isCacheBypassed(): Boolean = cacheBypassed.get()
 
     fun cacheKeyFor(videoId: String, stream: YouTubeAudioStream): String {
         val ext = stream.ext.lowercase().replace(Regex("[^a-z0-9]"), "").ifBlank { "audio" }
@@ -153,7 +190,7 @@ class PlaybackCache(context: Context) {
         prefetchLock.withLock {
             if (cache.isCached(cacheKey, 0L, expectedBytes)) return@withLock true
             try {
-                val dataSource = cacheDataSourceFactory.createDataSourceForDownloading()
+                val dataSource = writeCacheDataSourceFactory.createDataSourceForDownloading()
                 val dataSpec = DataSpec.Builder()
                     .setUri(Uri.parse(streamUrl))
                     .setKey(cacheKey)
