@@ -10,9 +10,11 @@ import com.example.musicbase.data.settings.AudioSettingsStore
 import com.example.musicbase.data.stats.ListeningStatsStore
 import com.example.musicbase.data.youtube.HomeFeedCacheStore
 import com.example.musicbase.data.youtube.YouTubeMusicClient
+import com.example.musicbase.player.PlaybackCache
 
 class AppContainer(context: Context) {
     val youTubeMusicClient: YouTubeMusicClient = YouTubeMusicClient()
+    val playbackCache: PlaybackCache by lazy { PlaybackCache(context.applicationContext) }
     val homeFeedCacheStore: HomeFeedCacheStore = HomeFeedCacheStore(context.applicationContext)
     val userLibraryStore: UserLibraryStore = UserLibraryStore(context.applicationContext)
     val listeningStatsStore: ListeningStatsStore = ListeningStatsStore(context.applicationContext)

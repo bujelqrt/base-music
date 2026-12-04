@@ -27,6 +27,7 @@ class MainActivity : ComponentActivity() {
                 val playerViewModel: PlayerViewModel = viewModel(
                     factory = PlayerViewModel.provideFactory(
                         appContext = applicationContext,
+                        playbackCache = app.container.playbackCache,
                         youTubeMusicClient = app.container.youTubeMusicClient,
                         homeFeedCacheStore = app.container.homeFeedCacheStore,
                         userLibraryStore = app.container.userLibraryStore,

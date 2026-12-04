@@ -21,6 +21,7 @@ import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.example.musicbase.MainActivity
+import com.example.musicbase.MusicBaseApplication
 import com.example.musicbase.R
 import com.example.musicbase.data.settings.AudioSettingsStore
 import java.util.concurrent.atomic.AtomicReference
@@ -67,6 +68,7 @@ class MusicService : MediaSessionService() {
 
         MonoAudioRegistry.setEnabled(AudioSettingsStore(this).load().monoAudioEnabled)
 
+        val playbackCache = (application as MusicBaseApplication).container.playbackCache
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
@@ -74,7 +76,7 @@ class MusicService : MediaSessionService() {
 
         val dataSourceFactory = DefaultDataSource.Factory(
             this,
-            YouTubeRangeHttpDataSource.Factory(),
+            playbackCache.dataSourceFactory,
         )
 
         val monoAudioProcessor = MonoAudioProcessor()

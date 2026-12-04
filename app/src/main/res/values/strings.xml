@@ -175,6 +175,7 @@
     <string name="vinyl_badge_replay_fan">Putar Ulang</string>
     <string name="vinyl_badge_replay_fan_desc">Ulang satu lagu minimal 5x</string>
 
+    <string name="playback_cache_album">Cache 1 hari</string>
     <string name="download_error_generic">Gagal mengunduh lagu untuk offline.</string>
     <string name="cd_download_track">Unduh untuk offline</string>
     <string name="cd_downloaded_track">Sudah diunduh offline</string>

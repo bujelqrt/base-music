@@ -10,4 +10,5 @@ data class Track(
     val durationMs: Long,
     val uri: Uri,
     val artworkUri: Uri?,
+    val cacheKey: String? = null,
 )
