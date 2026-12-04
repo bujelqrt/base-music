@@ -10,10 +10,15 @@ data class QueueEntry(
     val thumbnailUrl: String = "",
 )
 
-data class EnqueueResult(
+data class QueueState(
     val queue: List<QueueEntry>,
     val currentIndex: Int,
     val manualQueueCount: Int,
+)
+
+data class QueueSeedResult(
+    val queue: List<QueueEntry>,
+    val currentIndex: Int,
 )
 
 /**
@@ -48,15 +53,15 @@ object PlaybackQueueLogic {
         currentIndex: Int,
         manualQueueCount: Int,
         entry: QueueEntry,
-    ): EnqueueResult {
+    ): QueueState {
         val cleanId = entry.videoId.trim()
         if (cleanId.isEmpty()) {
-            return EnqueueResult(queue, currentIndex, manualQueueCount.coerceAtLeast(0))
+            return QueueState(queue, currentIndex, manualQueueCount.coerceAtLeast(0))
         }
         val cleanEntry = entry.copy(videoId = cleanId)
 
         if (queue.isEmpty()) {
-            return EnqueueResult(
+            return QueueState(
                 queue = listOf(cleanEntry),
                 currentIndex = -1,
                 manualQueueCount = 1,
@@ -79,7 +84,7 @@ object PlaybackQueueLogic {
 
         val insertIndex = (safeCurrent + 1 + effectiveManual).coerceIn(0, mutable.size)
         mutable.add(insertIndex, cleanEntry)
-        return EnqueueResult(
+        return QueueState(
             queue = mutable,
             currentIndex = safeCurrent,
             manualQueueCount = effectiveManual + 1,
@@ -94,15 +99,15 @@ object PlaybackQueueLogic {
         queue: List<QueueEntry>,
         currentIndex: Int,
         manualQueueCount: Int,
-    ): EnqueueResult {
+    ): QueueState {
         if (queue.isEmpty() || manualQueueCount <= 0) {
-            return EnqueueResult(queue, currentIndex, 0)
+            return QueueState(queue, currentIndex, 0)
         }
         val safeCurrent = currentIndex.coerceIn(-1, queue.lastIndex)
         val start = safeCurrent + 1
         val endExclusive = (start + manualQueueCount).coerceIn(start, queue.size)
         if (start >= endExclusive) {
-            return EnqueueResult(queue, safeCurrent, 0)
+            return QueueState(queue, safeCurrent, 0)
         }
         val remaining = buildList(queue.size - (endExclusive - start)) {
             for (i in queue.indices) {
@@ -111,11 +116,121 @@ object PlaybackQueueLogic {
                 }
             }
         }
-        return EnqueueResult(
+        return QueueState(
             queue = remaining,
             currentIndex = if (remaining.isEmpty()) -1 else safeCurrent.coerceAtMost(remaining.lastIndex),
             manualQueueCount = 0,
         )
+    }
+
+    /**
+     * Jumps to an explicit queue index. Skipping past the manual "Up Next" block
+     * consumes the manual count; jumping backwards clears it.
+     */
+    fun selectIndex(
+        queue: List<QueueEntry>,
+        currentIndex: Int,
+        manualQueueCount: Int,
+        index: Int,
+    ): QueueState {
+        if (index !in queue.indices) {
+            return QueueState(queue, currentIndex, manualQueueCount.coerceAtLeast(0))
+        }
+        val nextManual = if (index > currentIndex) {
+            (manualQueueCount - (index - currentIndex)).coerceAtLeast(0)
+        } else {
+            0
+        }
+        return QueueState(queue, index, nextManual)
+    }
+
+    /**
+     * Removes one entry without touching the active track. The active index shifts
+     * down when the removed entry sits before it.
+     */
+    fun removeAt(
+        queue: List<QueueEntry>,
+        currentIndex: Int,
+        manualQueueCount: Int,
+        index: Int,
+    ): QueueState {
+        val safeManual = manualQueueCount.coerceAtLeast(0)
+        if (index !in queue.indices || index == currentIndex) {
+            return QueueState(queue, currentIndex, safeManual)
+        }
+        val removedManual = index in (currentIndex + 1)..(currentIndex + safeManual)
+        val remaining = queue.toMutableList().apply { removeAt(index) }
+        val nextIndex = if (index < currentIndex) currentIndex - 1 else currentIndex
+        return QueueState(
+            queue = remaining,
+            currentIndex = nextIndex,
+            manualQueueCount = (safeManual - if (removedManual) 1 else 0).coerceAtLeast(0),
+        )
+    }
+
+    /**
+     * Moves one entry. The active index follows the moved entry, or shifts by one
+     * when another entry crosses over the active track.
+     */
+    fun move(
+        queue: List<QueueEntry>,
+        currentIndex: Int,
+        manualQueueCount: Int,
+        fromIndex: Int,
+        toIndex: Int,
+    ): QueueState {
+        if (fromIndex !in queue.indices || toIndex !in queue.indices || fromIndex == toIndex) {
+            return QueueState(queue, currentIndex, manualQueueCount)
+        }
+        val mutable = queue.toMutableList()
+        val moved = mutable.removeAt(fromIndex)
+        mutable.add(toIndex, moved)
+        val nextIndex = when {
+            currentIndex == fromIndex -> toIndex
+            fromIndex < currentIndex && toIndex >= currentIndex -> currentIndex - 1
+            fromIndex > currentIndex && toIndex <= currentIndex -> currentIndex + 1
+            else -> currentIndex
+        }
+        return QueueState(mutable, nextIndex, manualQueueCount)
+    }
+
+    /**
+     * Seeds a fresh queue: duplicates are dropped, then the active track is located.
+     * Falls back to index 0 when the active track is not present.
+     */
+    fun seed(
+        entries: List<QueueEntry>,
+        activeVideoId: String,
+    ): QueueSeedResult {
+        val deduped = deduplicateQueue(entries)
+        val found = deduped.indexOfFirst { it.videoId == activeVideoId }
+        return QueueSeedResult(
+            queue = deduped,
+            currentIndex = if (found >= 0) found else 0,
+        )
+    }
+
+    /**
+     * Peeks the next index for preloading. Manual "Up Next" tracks always win;
+     * shuffle and repeat-one are not predictable.
+     */
+    fun peekNextIndex(
+        queueSize: Int,
+        currentIndex: Int,
+        manualQueueCount: Int,
+        isShuffleEnabled: Boolean,
+        repeatMode: Int,
+    ): Int? {
+        if (manualQueueCount > 0 && currentIndex + 1 in 0 until queueSize) {
+            return currentIndex + 1
+        }
+        if (isShuffleEnabled || repeatMode == REPEAT_ONE) return null
+        val next = currentIndex + 1
+        return when {
+            next in 0 until queueSize -> next
+            repeatMode == REPEAT_ALL && queueSize > 0 -> 0
+            else -> null
+        }
     }
 
     /**
