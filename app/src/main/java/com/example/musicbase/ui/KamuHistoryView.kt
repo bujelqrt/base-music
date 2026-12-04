@@ -92,14 +92,6 @@ import com.example.musicbase.player.QueueEntry
 import com.example.musicbase.player.formatDuration
 import java.util.Locale
 
-private enum class KamuSubView {
-    ROOT,
-    VINYL,
-    HISTORY,
-    STATS,
-    ABOUT,
-}
-
 
 @Composable
 internal fun KamuHistoryView(
