@@ -169,7 +169,6 @@ class PlayerViewModel(
     private var preloadJob: Job? = null
     private var preloadedTrack: PreloadedTrack? = null
     private var preloadFailedVideoId: String? = null
-    private var consecutivePlaybackFailures = 0
     private var playbackHealthJob: Job? = null
     private val lyricsOffsetByTrackId = HashMap<Long, Long>()
 
@@ -184,7 +183,6 @@ class PlayerViewModel(
             if (isPlaying) {
                 playbackHealthJob = viewModelScope.launch {
                     delay(PLAYBACK_HEALTHY_AFTER_MS)
-                    consecutivePlaybackFailures = 0
                     _uiState.value.currentTrack?.id?.let { trackId ->
                         streamRefreshAttemptsByTrackId[trackId] = 0
                     }
@@ -269,10 +267,6 @@ class PlayerViewModel(
                 }
 
                 if (playNextCachedStream(activeTrack.id, state.positionMs)) return
-            }
-
-            if (activeTrack != null && fallbackEnabled && tryAutoSkipAfterFailure()) {
-                return
             }
 
             val streamMeta = activeTrack?.uri?.toString()?.let { url ->
@@ -395,7 +389,6 @@ class PlayerViewModel(
         val positionMs = _uiState.value.positionMs.coerceAtLeast(0L)
         streamRefreshAttemptsByTrackId[trackId] = 0
         streamAttemptByTrackId[trackId] = 0
-        consecutivePlaybackFailures = 0
         clearPreloadedTrack()
         _uiState.update { it.copy(onlineErrorMessage = null) }
         resolveAndPlayOnline(
@@ -1644,13 +1637,6 @@ class PlayerViewModel(
         }
     }
 
-    private fun tryAutoSkipAfterFailure(): Boolean {
-        if (consecutivePlaybackFailures >= 1) return false
-        if (!advanceToNextTrack()) return false
-        consecutivePlaybackFailures += 1
-        return true
-    }
-
     private fun maybePreloadNextTrack(positionMs: Long, durationMs: Long) {
         if (!_uiState.value.audioPreferences.gaplessEnabled || durationMs <= 0L) return
         val remainingMs = durationMs - positionMs
@@ -1781,7 +1767,6 @@ class PlayerViewModel(
             val switched = _uiState.value.audioPreferences.streamFallbackEnabled &&
                 playNextCachedStream(trackId, positionMs)
             if (!switched) {
-                if (tryAutoSkipAfterFailure()) return
                 _uiState.update {
                     it.copy(
                         isPlaying = false,
