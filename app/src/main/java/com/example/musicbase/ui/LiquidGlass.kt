@@ -229,11 +229,11 @@ fun FloatingLiquidGlassMiniPlayer(
                 ArtworkImage(
                     uri = track.artworkUri,
                     contentDescription = track.title,
-                    cornerRadius = artworkSize / 2,
+                    cornerRadius = 12.dp,
                     placeholderIconSize = 18.dp,
                     modifier = Modifier
                         .size(artworkSize)
-                        .clip(CircleShape)
+                        .clip(RoundedCornerShape(12.dp))
                         .sharedElement(
                             sharedContentState = rememberSharedContentState(key = "track-artwork"),
                             animatedVisibilityScope = animatedVisibilityScope,

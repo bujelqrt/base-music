@@ -389,12 +389,13 @@ fun NowPlayingScreen(
                                                         uri = maxResArtworkUri ?: track.artworkUri,
                                                         fallbackUri = if (maxResArtworkUri != null) track.artworkUri else null,
                                                         contentDescription = stringResource(R.string.cd_artwork_placeholder),
-                                                        cornerRadius = 0.dp,
+                                                        cornerRadius = 12.dp,
                                                         placeholderIconSize = 64.dp,
                                                         contentScale = ContentScale.Crop,
                                                         maxDimensionPx = 1024,
                                                         modifier = Modifier
                                                             .fillMaxSize()
+                                                            .clip(RoundedCornerShape(12.dp))
                                                             .sharedElement(
                                                                 sharedContentState = rememberSharedContentState(key = "track-artwork"),
                                                                 animatedVisibilityScope = animatedVisibilityScope,
