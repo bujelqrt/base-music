@@ -4,6 +4,13 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -97,7 +104,23 @@ fun MusicApp(
                 onOpenSettings = { navController.navigate(Routes.SETTINGS) },
             )
         }
-        composable(Routes.NOW_PLAYING) {
+        composable(
+            route = Routes.NOW_PLAYING,
+            enterTransition = {
+                slideInVertically(
+                    animationSpec = tween(320, easing = FastOutSlowInEasing),
+                    initialOffsetY = { fullHeight -> fullHeight },
+                ) + fadeIn(tween(200))
+            },
+            exitTransition = { fadeOut(tween(160)) },
+            popEnterTransition = { fadeIn(tween(200)) },
+            popExitTransition = {
+                slideOutVertically(
+                    animationSpec = tween(300, easing = FastOutLinearInEasing),
+                    targetOffsetY = { fullHeight -> fullHeight },
+                ) + fadeOut(tween(180))
+            },
+        ) {
             NowPlayingScreen(
                 uiState = uiState,
                 onVisibilityChanged = viewModel::setNowPlayingVisible,

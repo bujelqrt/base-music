@@ -2,15 +2,20 @@ package com.example.musicbase.ui
 
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -314,7 +319,21 @@ fun LibraryScreen(
                     .nestedScroll(nestedScrollConnection)
                     .layerBackdrop(contentBackdrop),
             ) {
-                when (selectedNav) {
+                AnimatedContent(
+                    targetState = selectedNav,
+                    transitionSpec = {
+                        val direction = if (targetState > initialState) 1 else -1
+                        (
+                            slideInHorizontally(tween(260)) { full -> full / 10 * direction } +
+                                fadeIn(tween(200))
+                            ) togetherWith (
+                            slideOutHorizontally(tween(220)) { full -> -full / 10 * direction } +
+                                fadeOut(tween(160))
+                            )
+                    },
+                    label = "library_tab_transition",
+                ) { tab ->
+                when (tab) {
                     0 -> HomeTabContent(
                         uiState = uiState,
                         ambientColor = ambientColor,
@@ -411,6 +430,7 @@ fun LibraryScreen(
                         onSetSleepTimerMinutes = onSetSleepTimerMinutes,
                         onOpenSettings = onOpenSettings,
                     )
+                }
                 }
             }
 
@@ -509,21 +529,38 @@ fun LibraryScreen(
                     .coerceAtLeast(160.dp)
                 val miniWidth = lerp(totalWidth, miniTargetCollapsedWidth, safeMorph)
                 val miniBottomPad = lerp(74.dp, 0.dp, safeMorph)
-                val dockHeight = if (activeTrack != null) {
-                    lerp(138.dp, collapsedCircleSize, safeMorph)
-                } else {
-                    lerp(64.dp, collapsedCircleSize, safeMorph)
-                }
+                val dockHeight by animateDpAsState(
+                    targetValue = if (activeTrack != null) {
+                        lerp(138.dp, collapsedCircleSize, safeMorph)
+                    } else {
+                        lerp(64.dp, collapsedCircleSize, safeMorph)
+                    },
+                    animationSpec = spring(
+                        dampingRatio = 0.86f,
+                        stiffness = 380f,
+                    ),
+                    label = "dock_height",
+                )
 
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(dockHeight),
                 ) {
-                    if (activeTrack != null) {
+                    val miniTrack = activeTrack
+                    AnimatedVisibility(
+                        visible = miniTrack != null,
+                        enter = fadeIn(tween(200)) + slideInVertically(tween(280)) { it / 3 },
+                        exit = fadeOut(tween(160)) + slideOutVertically(tween(200)) { it / 3 },
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(bottom = miniBottomPad)
+                            .width(miniWidth),
+                    ) {
+                        if (miniTrack != null) {
                         FloatingLiquidGlassMiniPlayer(
                             backdrop = contentBackdrop,
-                            track = activeTrack,
+                            track = miniTrack,
                             isPlaying = uiState.isPlaying,
                             isLiked = uiState.isCurrentTrackLiked,
                             positionMs = uiState.positionMs,
@@ -533,11 +570,9 @@ fun LibraryScreen(
                             onTogglePlayPause = onTogglePlayPause,
                             onSkipNext = onSkipNext,
                             onClick = onOpenNowPlaying,
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(bottom = miniBottomPad)
-                                .width(miniWidth),
+                            modifier = Modifier.fillMaxWidth(),
                         )
+                        }
                     }
 
                     MorphingLiquidGlassNavBar(
@@ -1488,27 +1523,39 @@ private fun SearchTabContent(
         )
     }
 
-    uiState.selectedCollection?.let { collection ->
-        SearchCollectionDetailContent(
-            uiState = uiState,
-            collection = collection,
-            bottomContentPadding = bottomContentPadding,
-            onBack = onCloseSearchCollection,
-            onPlayTrack = onPlaySearchCollectionTrack,
-            onShuffle = onShuffleSearchCollection,
-            onAddTrack = { item ->
-                pendingPlaylistTrack = SavedTrack(
-                    videoId = item.videoId,
-                    title = cleanHomeDisplayTitle(item.title, item.artist),
-                    artist = item.artist,
-                    durationSec = item.durationSec,
-                    thumbnailUrl = item.thumbnailUrl,
-                    addedAtMs = System.currentTimeMillis(),
-                )
-            },
-        )
-        return
-    }
+    AnimatedContent(
+        targetState = uiState.selectedCollection,
+        transitionSpec = {
+            if (targetState != null) {
+                (slideInHorizontally(tween(280)) { full -> full } + fadeIn(tween(220))) togetherWith
+                    fadeOut(tween(160))
+            } else {
+                fadeIn(tween(220)) togetherWith
+                    (slideOutHorizontally(tween(280)) { full -> full } + fadeOut(tween(160)))
+            }
+        },
+        label = "search_collection_transition",
+    ) { collection ->
+        if (collection != null) {
+            SearchCollectionDetailContent(
+                uiState = uiState,
+                collection = collection,
+                bottomContentPadding = bottomContentPadding,
+                onBack = onCloseSearchCollection,
+                onPlayTrack = onPlaySearchCollectionTrack,
+                onShuffle = onShuffleSearchCollection,
+                onAddTrack = { item ->
+                    pendingPlaylistTrack = SavedTrack(
+                        videoId = item.videoId,
+                        title = cleanHomeDisplayTitle(item.title, item.artist),
+                        artist = item.artist,
+                        durationSec = item.durationSec,
+                        thumbnailUrl = item.thumbnailUrl,
+                        addedAtMs = System.currentTimeMillis(),
+                    )
+                },
+            )
+        } else {
 
     val topGlow = lerpColor(ambientColor, baseBackgroundColor, 0.48f)
 
@@ -2168,6 +2215,8 @@ private fun SearchTabContent(
                     }
                 }
             }
+        }
+    }
         }
     }
 }
