@@ -123,6 +123,7 @@
     <string name="search_collection_track_count">%1$d lagu</string>
     <string name="search_collection_meta">%1$d lagu • %2$s</string>
     <string name="cd_insert_suggestion">Isi saran pencarian</string>
+    <string name="search_suggestions_title">Saran pencarian</string>
 
     <string name="you_summary_plays">Diputar</string>
     <string name="you_summary_time">Durasi</string>

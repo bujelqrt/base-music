@@ -35,6 +35,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -54,6 +55,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -71,6 +73,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -1784,7 +1787,8 @@ private fun SearchTabContent(
                 }
 
                 val filter = uiState.searchFilter
-                val hasLiveContent = uiState.searchSuggestions.isNotEmpty() ||
+                val hasLiveContent = uiState.isSuggestionMode ||
+                    uiState.searchSuggestions.isNotEmpty() ||
                     uiState.spotifyResults.isNotEmpty() ||
                     uiState.isSearchingSpotify ||
                     uiState.searchAlbums.isNotEmpty() ||
@@ -1810,7 +1814,20 @@ private fun SearchTabContent(
                                 )
                             }
 
-                            if (filter == SearchFilter.ALL && uiState.searchSuggestions.isNotEmpty()) {
+                            if ((filter == SearchFilter.ALL || uiState.isSuggestionMode) &&
+                                uiState.searchSuggestions.isNotEmpty()
+                            ) {
+                                if (uiState.isSuggestionMode) {
+                                    item(key = "suggest_header") {
+                                        Text(
+                                            text = stringResource(R.string.search_suggestions_title),
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White.copy(alpha = 0.6f),
+                                            modifier = Modifier.padding(start = 18.dp, top = 8.dp, bottom = 4.dp),
+                                        )
+                                    }
+                                }
                                 items(
                                     items = uiState.searchSuggestions,
                                     key = { suggestion -> "suggest_$suggestion" },
@@ -1898,7 +1915,7 @@ private fun SearchTabContent(
                                 }
                             }
 
-                            if (showAlbums) {
+                            if (showAlbums && !uiState.isSuggestionMode) {
                                 if (filter == SearchFilter.ALL) {
                                     if (uiState.searchAlbums.isNotEmpty()) {
                                         item(key = "search_albums") {
@@ -1932,7 +1949,7 @@ private fun SearchTabContent(
                                 }
                             }
 
-                            if (showPlaylists) {
+                            if (showPlaylists && !uiState.isSuggestionMode) {
                                 if (filter == SearchFilter.ALL) {
                                     if (uiState.searchPlaylists.isNotEmpty()) {
                                         item(key = "search_playlists") {
@@ -1972,7 +1989,7 @@ private fun SearchTabContent(
                                 }
                             }
 
-                            if (showSongs) {
+                            if (showSongs && !uiState.isSuggestionMode) {
                                 if (filter == SearchFilter.SONG &&
                                     uiState.searchResults.isEmpty() &&
                                     uiState.spotifyResults.isEmpty()
@@ -2393,101 +2410,165 @@ private fun SearchCollectionDetailContent(
     } else {
         stringResource(R.string.search_collection_track_count, trackCount)
     }
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding(),
-        contentPadding = PaddingValues(bottom = bottomContentPadding),
-    ) {
+    val kindLabel = if (collection.kind == "album") {
+        stringResource(R.string.search_albums_title)
+    } else {
+        stringResource(R.string.search_playlists_title)
+    }
+    val author = remember(collection.subtitle) {
+        collection.subtitle.substringBefore("•").trim()
+    }
+    val artworkColor = rememberArtworkDominantColor(Uri.parse(collection.thumbnailUrl))
+    val listState = rememberLazyListState()
+    val collapseRangePx = with(LocalDensity.current) { 300.dp.toPx() }
+
+    // Nilai 0 = header penuh, 1 = header sudah tergulir habis. Dipakai untuk animasi
+    // transisi halus (sampul mengecil + memudar) seperti di Spotify.
+    val collapse by remember(collapseRangePx) {
+        derivedStateOf {
+            val header = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == 0 }
+            val scrolled = if (header == null) collapseRangePx else (-header.offset).toFloat()
+            (scrolled / collapseRangePx).coerceIn(0f, 1f)
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0f to artworkColor.copy(alpha = 0.95f),
+                        0.30f to lerpColor(artworkColor, Color(0xFF111111), 0.60f),
+                        0.68f to Color(0xFF0F0F0F),
+                    ),
+                ),
+        )
+
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = bottomContentPadding),
+        ) {
         item(key = "collection_header") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 8.dp),
             ) {
-                Row(
+                Spacer(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 6.dp, end = 16.dp, top = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.size(44.dp),
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_arrow_back),
-                            contentDescription = stringResource(R.string.cd_navigate_back),
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-                    Text(
-                        text = if (collection.kind == "album") {
-                            stringResource(R.string.search_albums_title)
-                        } else {
-                            stringResource(R.string.search_playlists_title)
-                        },
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White.copy(alpha = 0.6f),
-                        modifier = Modifier.padding(start = 4.dp),
-                    )
-                }
+                        .statusBarsPadding()
+                        .height(52.dp),
+                )
 
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 10.dp),
+                        .padding(top = 6.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    ArtworkImage(
-                        uri = Uri.parse(collection.thumbnailUrl),
-                        contentDescription = collection.title,
-                        cornerRadius = 8.dp,
-                        placeholderIconSize = 48.dp,
-                        modifier = Modifier.size(228.dp),
-                    )
+                    Box(
+                        modifier = Modifier.graphicsLayer {
+                            val scale = 1f - 0.20f * collapse
+                            scaleX = scale
+                            scaleY = scale
+                            alpha = 1f - collapse * 0.9f
+                            translationY = -collapse * 36.dp.toPx()
+                        },
+                    ) {
+                        ArtworkImage(
+                            uri = Uri.parse(collection.thumbnailUrl),
+                            contentDescription = collection.title,
+                            cornerRadius = 6.dp,
+                            placeholderIconSize = 48.dp,
+                            maxDimensionPx = 640,
+                            modifier = Modifier.size(232.dp),
+                        )
+                    }
                 }
 
                 Column(
-                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp),
+                    modifier = Modifier
+                        .padding(start = 20.dp, end = 20.dp, top = 20.dp)
+                        .graphicsLayer { alpha = 1f - collapse * 0.9f },
                 ) {
                     Text(
                         text = collection.title,
-                        fontSize = 26.sp,
+                        fontSize = 27.sp,
+                        lineHeight = 32.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.White,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = collection.subtitle,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = Color.White.copy(alpha = 0.72f),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
+                    if (author.isNotBlank()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.18f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_person),
+                                    contentDescription = null,
+                                    tint = Color.White.copy(alpha = 0.9f),
+                                    modifier = Modifier.size(13.dp),
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = author,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                    }
                     Text(
-                        text = collectionMeta,
+                        text = "$kindLabel • $collectionMeta",
                         fontSize = 12.sp,
-                        color = Color.White.copy(alpha = 0.6f),
+                        color = Color.White.copy(alpha = 0.65f),
                     )
                 }
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                        .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     val canPlay = uiState.collectionTracks.isNotEmpty() && !uiState.isLoadingCollection
+                    Spacer(modifier = Modifier.weight(1f))
                     Box(
                         modifier = Modifier
-                            .size(56.dp)
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .border(
+                                width = 1.dp,
+                                color = Color.White.copy(alpha = 0.32f),
+                                shape = CircleShape,
+                            )
+                            .clickable(enabled = canPlay, onClick = onShuffle),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_shuffle),
+                            contentDescription = stringResource(R.string.search_collection_shuffle),
+                            tint = Color.White.copy(alpha = if (canPlay) 0.92f else 0.35f),
+                            modifier = Modifier.size(21.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(16.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(54.dp)
                             .clip(CircleShape)
                             .background(
                                 if (canPlay) {
@@ -2505,27 +2586,7 @@ private fun SearchCollectionDetailContent(
                             painter = painterResource(R.drawable.ic_play),
                             contentDescription = stringResource(R.string.search_collection_play_all),
                             tint = Color.Black,
-                            modifier = Modifier.size(26.dp),
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(16.dp))
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .border(
-                                width = 1.dp,
-                                color = Color.White.copy(alpha = 0.35f),
-                                shape = CircleShape,
-                            )
-                            .clickable(enabled = canPlay, onClick = onShuffle),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_shuffle),
-                            contentDescription = stringResource(R.string.search_collection_shuffle),
-                            tint = Color.White.copy(alpha = if (canPlay) 0.9f else 0.35f),
-                            modifier = Modifier.size(22.dp),
+                            modifier = Modifier.size(25.dp),
                         )
                     }
                 }
@@ -2584,6 +2645,42 @@ private fun SearchCollectionDetailContent(
                 isResolving = uiState.resolvingVideoId == item.videoId,
                 onClick = { onPlayTrack(item) },
                 onAddClick = { onAddTrack(item) },
+            )
+        }
+        }
+
+        // Bar atas melayang: muncul halus saat header tergulir, seperti Spotify.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color(0xFF0E0E0E).copy(alpha = collapse))
+                .statusBarsPadding()
+                .height(52.dp)
+                .padding(start = 6.dp, end = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.size(44.dp),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_arrow_back),
+                    contentDescription = stringResource(R.string.cd_navigate_back),
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            Text(
+                text = collection.title,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 6.dp)
+                    .graphicsLayer { alpha = collapse },
             )
         }
     }

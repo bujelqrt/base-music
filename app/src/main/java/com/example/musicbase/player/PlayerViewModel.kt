@@ -85,6 +85,7 @@ data class PlayerUiState(
     val searchAlbums: List<YouTubeCollectionItem> = emptyList(),
     val searchPlaylists: List<YouTubeCollectionItem> = emptyList(),
     val isSearchingCollections: Boolean = false,
+    val isSuggestionMode: Boolean = false,
     val searchFilter: SearchFilter = SearchFilter.ALL,
     val selectedCollection: YouTubeCollectionItem? = null,
     val collectionTracks: List<YouTubeSearchItem> = emptyList(),
@@ -1017,6 +1018,42 @@ class PlayerViewModel(
         }
 
         val playlistIntent = applyPlaylistIntent(trimmed)
+        if (isGenericPlaylistQuery(trimmed)) {
+            // Kueri hanya "playlist": tampilkan saran pencarian (mis. "playlist jawa")
+            // agar pengguna memilih playlist yang diinginkan, bukan hasil acak.
+            searchCatalogJob?.cancel()
+            collectionSearchJob?.cancel()
+            spotifySearchJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    searchResults = emptyList(),
+                    searchAlbums = emptyList(),
+                    searchPlaylists = emptyList(),
+                    spotifyResults = emptyList(),
+                    spotifyErrorMessage = null,
+                    isSearchingCatalog = false,
+                    isSearchingCollections = false,
+                    isSearchingSpotify = false,
+                    hasSearchedCatalog = false,
+                    onlineErrorMessage = null,
+                    isSuggestionMode = true,
+                )
+            }
+            searchSuggestJob?.cancel()
+            searchSuggestJob = viewModelScope.launch {
+                delay(170L)
+                val suggestions = youTubeMusicClient.fetchSearchSuggestions(trimmed, limit = 10)
+                if (suggestions.isEmpty()) {
+                    searchCatalog(trimmed)
+                    return@launch
+                }
+                _uiState.update { it.copy(searchSuggestions = suggestions) }
+            }
+            return
+        }
+        if (_uiState.value.isSuggestionMode) {
+            _uiState.update { it.copy(isSuggestionMode = false) }
+        }
         if (!playlistIntent && trimmed.length >= MIN_SPOTIFY_QUERY_LENGTH) {
             startSpotifySearch(trimmed, limit = 8)
         }
@@ -1083,6 +1120,9 @@ class PlayerViewModel(
         }
 
         val playlistIntent = applyPlaylistIntent(trimmed)
+        if (_uiState.value.isSuggestionMode) {
+            _uiState.update { it.copy(isSuggestionMode = false) }
+        }
         if (!playlistIntent && trimmed.length >= MIN_SPOTIFY_QUERY_LENGTH) {
             startSpotifySearch(trimmed, limit = 10)
         }
@@ -1191,6 +1231,15 @@ class PlayerViewModel(
         return wantsPlaylist
     }
 
+    /**
+     * Kueri yang hanya berisi kata umum seperti "playlist" tidak bisa dijadikan
+     * pencarian langsung: hasinya acak. Untuk itu tampilkan saran pencarian dulu.
+     */
+    private fun isGenericPlaylistQuery(query: String): Boolean {
+        val normalized = query.trim().lowercase(Locale.US).replace(WHITESPACE_REGEX, " ")
+        return normalized in GENERIC_PLAYLIST_QUERIES
+    }
+
     fun openSearchCollection(collection: YouTubeCollectionItem) {
         collectionTracksJob?.cancel()
         _uiState.update {
@@ -1283,6 +1332,7 @@ class PlayerViewModel(
                 searchAlbums = emptyList(),
                 searchPlaylists = emptyList(),
                 isSearchingCollections = false,
+                isSuggestionMode = false,
                 searchFilter = SearchFilter.ALL,
                 selectedCollection = null,
                 collectionTracks = emptyList(),
@@ -2278,6 +2328,8 @@ class PlayerViewModel(
         private const val DOWNLOAD_RETRY_DELAY_MS = 600L
         private const val MIN_SPOTIFY_QUERY_LENGTH = 2
         private val PLAYLIST_INTENT_KEYWORDS = listOf("playlist", "play list", "mixtape")
+        private val GENERIC_PLAYLIST_QUERIES = setOf("playlist", "playlists", "play list", "mixtape")
+        private val WHITESPACE_REGEX = Regex("\\s+")
         private const val SPOTIFY_SEARCH_DEBOUNCE_MS = 650L
 
         fun provideFactory(
