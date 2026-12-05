@@ -79,6 +79,7 @@ fun MusicApp(
                 onPlaySearchCollectionTrack = viewModel::playSearchCollectionTrack,
                 onShuffleSearchCollection = viewModel::playSearchCollectionShuffled,
                 onPlatformTrackClick = viewModel::playPlatformTrack,
+                onAddPlatformTrackToQueue = viewModel::enqueuePlatformTrack,
                 onPlaySavedTrack = viewModel::playSavedTrack,
                 onRemoveRecentTrack = viewModel::removeRecentTrack,
                 onPlayDownloadedTrack = viewModel::playDownloadedTrack,

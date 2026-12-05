@@ -1367,7 +1367,38 @@ class PlayerViewModel(
         if (query.isBlank()) return
 
         // Spotify hanya katalog metadata; audio dicari dan diputar lewat YouTube Music.
-        resolveAndPlayOnline(query, preserveQueue = false)
+        // Hasil YouTube untuk kueri yang sama ikut jadi antrean agar setelah lagu ini
+        // selesai pemutaran tetap berlanjut, tidak bergantung pada beranda yang sudah dimuat.
+        val queueSeed = _uiState.value.searchResults.map { it.toQueueEntry() }
+        resolveAndPlayOnline(query, preserveQueue = false, queueSeed = queueSeed)
+    }
+
+    /**
+     * Antrean hanya bisa memutar videoId YouTube, sedangkan hasil Spotify cuma metadata.
+     * Karena itu lagu dicari dulu di YouTube Music, baru dimasukkan ke antrean.
+     */
+    fun enqueuePlatformTrack(track: PlatformTrack) {
+        val query = listOf(track.title, track.artist)
+            .map(String::trim)
+            .filter { it.isNotEmpty() }
+            .joinToString(" ")
+        if (query.isBlank()) return
+        viewModelScope.launch {
+            val match = try {
+                youTubeMusicClient.searchTracks(
+                    query = query,
+                    limit = 3,
+                    shortSongsOnly = false,
+                ).firstOrNull()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            if (match != null) {
+                enqueueTrack(match.toQueueEntry())
+            }
+        }
     }
 
     fun resolveAndPlayOnline(
@@ -1377,6 +1408,7 @@ class PlayerViewModel(
         startPositionMs: Long = 0L,
         preResolved: YouTubeTrackResult? = null,
         forceOnline: Boolean = false,
+        queueSeed: List<QueueEntry> = emptyList(),
     ) {
         val trimmed = queryOrUrl.trim()
         if (trimmed.isEmpty()) {
@@ -1498,6 +1530,7 @@ class PlayerViewModel(
                 if (!preserveQueue || playbackQueue.isEmpty()) {
                     val entries = buildList {
                         add(savedTrack.toQueueEntry())
+                        addAll(queueSeed)
                         _uiState.value.homeSections.forEach { section ->
                             section.items.forEach { add(it.toQueueEntry()) }
                         }

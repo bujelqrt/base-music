@@ -170,6 +170,7 @@ fun LibraryScreen(
     onPlaySearchCollectionTrack: (YouTubeSearchItem) -> Unit,
     onShuffleSearchCollection: () -> Unit,
     onPlatformTrackClick: (PlatformTrack) -> Unit,
+    onAddPlatformTrackToQueue: (PlatformTrack) -> Unit,
     onPlaySavedTrack: (SavedTrack) -> Unit,
     onRemoveRecentTrack: (String) -> Unit,
     onPlayDownloadedTrack: (DownloadedTrack) -> Unit,
@@ -385,6 +386,7 @@ fun LibraryScreen(
                         onPlaySearchCollectionTrack = onPlaySearchCollectionTrack,
                         onShuffleSearchCollection = onShuffleSearchCollection,
                         onPlatformTrackClick = onPlatformTrackClick,
+                        onAddPlatformTrackToQueue = onAddPlatformTrackToQueue,
                         onPlaySavedTrack = onPlaySavedTrack,
                         onRemoveRecentTrack = onRemoveRecentTrack,
                         onClearHistory = onClearHistory,
@@ -1484,6 +1486,7 @@ private fun SearchTabContent(
     onPlaySearchCollectionTrack: (YouTubeSearchItem) -> Unit,
     onShuffleSearchCollection: () -> Unit,
     onPlatformTrackClick: (PlatformTrack) -> Unit,
+    onAddPlatformTrackToQueue: (PlatformTrack) -> Unit,
     onPlaySavedTrack: (SavedTrack) -> Unit,
     onRemoveRecentTrack: (String) -> Unit,
     onClearHistory: () -> Unit,
@@ -1936,17 +1939,22 @@ private fun SearchTabContent(
                                     items = uiState.spotifyResults,
                                     key = { item -> "spotify_${item.spotifyId}" },
                                 ) { item ->
-                                    PlatformTrackRow(
-                                        title = item.title,
-                                        artist = item.artist,
-                                        thumbnailUrl = item.thumbnailUrl,
-                                        durationMs = item.durationMs,
-                                        isResolving = uiState.resolvingVideoId == "sp:${item.spotifyId}",
-                                        onClick = {
-                                            focusManager.clearFocus()
-                                            onPlatformTrackClick(item)
-                                        },
-                                    )
+                                    SwipeToQueueRow(
+                                        onAddToQueue = { onAddPlatformTrackToQueue(item) },
+                                        contentBackground = baseBackgroundColor,
+                                    ) {
+                                        PlatformTrackRow(
+                                            title = item.title,
+                                            artist = item.artist,
+                                            thumbnailUrl = item.thumbnailUrl,
+                                            durationMs = item.durationMs,
+                                            isResolving = uiState.resolvingVideoId == "sp:${item.spotifyId}",
+                                            onClick = {
+                                                focusManager.clearFocus()
+                                                onPlatformTrackClick(item)
+                                            },
+                                        )
+                                    }
                                 }
 
                                 uiState.spotifyErrorMessage?.takeIf { it.isNotBlank() }?.let { message ->
