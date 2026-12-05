@@ -1,6 +1,13 @@
 package com.example.musicbase.ui
 
 import android.net.Uri
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -37,6 +44,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -167,81 +175,37 @@ fun KoleksiTabContent(
         )
     }
 
-    // Detail screen inside Koleksi tab (Liked Songs, Offline Downloads, or a User Playlist)
-    val currentDetailId = openCollectionId
-    if (currentDetailId != null) {
-        if (currentDetailId == DETAIL_DOWNLOADS_ID) {
-            val downloadTracksAsSaved = uiState.downloadedTracks.map { dl ->
-                SavedTrack(
-                    videoId = dl.videoId,
-                    title = dl.title,
-                    artist = dl.artist,
-                    durationSec = dl.durationSec,
-                    thumbnailUrl = dl.thumbnailUrl,
-                    addedAtMs = dl.downloadedAtMs,
-                )
-            }
-            CollectionDetailView(
-                title = stringResource(R.string.koleksi_downloads_title),
-                isLikedCollection = false,
-                tracks = downloadTracksAsSaved,
-                activeTrackId = uiState.currentTrack?.id,
-                resolvingVideoId = uiState.resolvingVideoId,
-                bottomContentPadding = bottomContentPadding,
-                onBack = { openCollectionId = null },
-                onPlayTrack = { saved ->
-                    val dl = uiState.downloadedTracks.firstOrNull { it.videoId == saved.videoId }
-                    if (dl != null) onPlayDownloadedTrack(dl) else onPlaySavedTrack(saved)
-                },
-                onAddToQueue = onAddToQueue,
-                onRemoveOrUnlike = { track -> onDeleteDownloadedTrack(track.videoId) },
-                onDeletePlaylist = null,
-            )
-            return
-        }
-
-        val isLikedCollection = currentDetailId == DETAIL_LIKED_ID
-        val playlist = if (!isLikedCollection) {
-            uiState.playlists.firstOrNull { it.id == currentDetailId }
-        } else {
-            null
-        }
-
-        if (!isLikedCollection && playlist == null) {
-            openCollectionId = null
-        } else {
-            val detailTitle = if (isLikedCollection) {
-                stringResource(R.string.koleksi_liked_title)
+    // Detail screen inside Koleksi tab (Liked Songs, Offline Downloads, or a User Playlist).
+    // Dibungkus AnimatedContent supaya daftar dan detail saling bergeser, bukan berganti mendadak.
+    AnimatedContent(
+        targetState = openCollectionId,
+        transitionSpec = {
+            if (targetState != null) {
+                (slideInHorizontally(tween(280)) { full -> full } + fadeIn(tween(220))) togetherWith
+                    (slideOutHorizontally(tween(220)) { full -> -full / 6 } + fadeOut(tween(160)))
             } else {
-                playlist!!.name
+                (slideInHorizontally(tween(260)) { full -> -full / 6 } + fadeIn(tween(200))) togetherWith
+                    (slideOutHorizontally(tween(260)) { full -> full } + fadeOut(tween(160)))
             }
-            val detailTracks = if (isLikedCollection) uiState.likedTracks else playlist!!.tracks
-            CollectionDetailView(
-                title = detailTitle,
-                isLikedCollection = isLikedCollection,
-                tracks = detailTracks,
-                activeTrackId = uiState.currentTrack?.id,
-                resolvingVideoId = uiState.resolvingVideoId,
-                bottomContentPadding = bottomContentPadding,
-                onBack = { openCollectionId = null },
-                onPlayTrack = onPlaySavedTrack,
-                onAddToQueue = onAddToQueue,
-                onRemoveOrUnlike = { track ->
-                    if (isLikedCollection) {
-                        onToggleLikeTrack(track)
-                    } else {
-                        onRemoveTrackFromPlaylist(playlist!!.id, track.videoId)
-                    }
-                },
-                onDeletePlaylist = if (!isLikedCollection) {
-                    { deleteConfirmPlaylist = playlist!!.id }
-                } else {
-                    null
-                },
-            )
-            return
-        }
-    }
+        },
+        label = "koleksi_detail_transition",
+    ) { detailId ->
+    if (detailId != null) {
+        KoleksiDetailContent(
+            detailId = detailId,
+            uiState = uiState,
+            bottomContentPadding = bottomContentPadding,
+            onPlaySavedTrack = onPlaySavedTrack,
+            onPlayDownloadedTrack = onPlayDownloadedTrack,
+            onDeleteDownloadedTrack = onDeleteDownloadedTrack,
+            onAddToQueue = onAddToQueue,
+            onToggleLikeTrack = onToggleLikeTrack,
+            onRemoveTrackFromPlaylist = onRemoveTrackFromPlaylist,
+            onDeletePlaylistRequest = { playlistId -> deleteConfirmPlaylist = playlistId },
+            onBack = { openCollectionId = null },
+            onCollectionMissing = { openCollectionId = null },
+        )
+    } else {
 
     val sortedPlaylists = if (sortAlphabetical) {
         uiState.playlists.sortedBy { it.name.lowercase() }
@@ -574,6 +538,96 @@ fun KoleksiTabContent(
             }
         }
     }
+    }
+    }
+}
+
+@Composable
+private fun KoleksiDetailContent(
+    detailId: String,
+    uiState: PlayerUiState,
+    bottomContentPadding: Dp,
+    onPlaySavedTrack: (SavedTrack) -> Unit,
+    onPlayDownloadedTrack: (DownloadedTrack) -> Unit,
+    onDeleteDownloadedTrack: (String) -> Unit,
+    onAddToQueue: (QueueEntry) -> Unit,
+    onToggleLikeTrack: (SavedTrack) -> Unit,
+    onRemoveTrackFromPlaylist: (playlistId: String, videoId: String) -> Unit,
+    onDeletePlaylistRequest: (String) -> Unit,
+    onBack: () -> Unit,
+    onCollectionMissing: () -> Unit,
+) {
+    if (detailId == DETAIL_DOWNLOADS_ID) {
+        val downloadTracksAsSaved = uiState.downloadedTracks.map { dl ->
+            SavedTrack(
+                videoId = dl.videoId,
+                title = dl.title,
+                artist = dl.artist,
+                durationSec = dl.durationSec,
+                thumbnailUrl = dl.thumbnailUrl,
+                addedAtMs = dl.downloadedAtMs,
+            )
+        }
+        CollectionDetailView(
+            title = stringResource(R.string.koleksi_downloads_title),
+            isLikedCollection = false,
+            tracks = downloadTracksAsSaved,
+            activeTrackId = uiState.currentTrack?.id,
+            resolvingVideoId = uiState.resolvingVideoId,
+            bottomContentPadding = bottomContentPadding,
+            onBack = onBack,
+            onPlayTrack = { saved ->
+                val dl = uiState.downloadedTracks.firstOrNull { it.videoId == saved.videoId }
+                if (dl != null) onPlayDownloadedTrack(dl) else onPlaySavedTrack(saved)
+            },
+            onAddToQueue = onAddToQueue,
+            onRemoveOrUnlike = { track -> onDeleteDownloadedTrack(track.videoId) },
+            onDeletePlaylist = null,
+        )
+        return
+    }
+
+    val isLikedCollection = detailId == DETAIL_LIKED_ID
+    val playlist = if (!isLikedCollection) {
+        uiState.playlists.firstOrNull { it.id == detailId }
+    } else {
+        null
+    }
+
+    if (!isLikedCollection && playlist == null) {
+        LaunchedEffect(detailId) { onCollectionMissing() }
+        return
+    }
+
+    val detailTitle = if (isLikedCollection) {
+        stringResource(R.string.koleksi_liked_title)
+    } else {
+        playlist!!.name
+    }
+    val detailTracks = if (isLikedCollection) uiState.likedTracks else playlist!!.tracks
+    CollectionDetailView(
+        title = detailTitle,
+        isLikedCollection = isLikedCollection,
+        tracks = detailTracks,
+        activeTrackId = uiState.currentTrack?.id,
+        resolvingVideoId = uiState.resolvingVideoId,
+        bottomContentPadding = bottomContentPadding,
+        onBack = onBack,
+        onPlayTrack = onPlaySavedTrack,
+        onAddToQueue = onAddToQueue,
+        onRemoveOrUnlike = { track ->
+            if (isLikedCollection) {
+                onToggleLikeTrack(track)
+            } else {
+                onRemoveTrackFromPlaylist(playlist!!.id, track.videoId)
+            }
+        },
+        onDeletePlaylist = if (!isLikedCollection) {
+            { onDeletePlaylistRequest(playlist!!.id) }
+        } else {
+            null
+        },
+    )
 }
 
 private data class CollectionTileData(

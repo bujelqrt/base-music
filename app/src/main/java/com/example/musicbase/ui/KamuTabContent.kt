@@ -3,6 +3,12 @@ package com.example.musicbase.ui
 import android.content.Intent
 import android.media.audiofx.AudioEffect
 import android.net.Uri
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -166,7 +172,23 @@ fun KamuTabContent(
                 ),
             ),
     ) {
-        when (activeSubView) {
+        // Halaman turunan (Vinyl, Riwayat, Statistik, Tentang) masuk/keluar bergeser,
+        // bukan berganti seketika seperti sebelumnya.
+        AnimatedContent(
+            targetState = activeSubView,
+            transitionSpec = {
+                if (targetState != KamuSubView.ROOT) {
+                    (slideInHorizontally(tween(280)) { full -> full } + fadeIn(tween(220))) togetherWith
+                        (slideOutHorizontally(tween(220)) { full -> -full / 6 } + fadeOut(tween(160)))
+                } else {
+                    (slideInHorizontally(tween(260)) { full -> -full / 6 } + fadeIn(tween(200))) togetherWith
+                        (slideOutHorizontally(tween(260)) { full -> full } + fadeOut(tween(160)))
+                }
+            },
+            label = "kamu_subview_transition",
+            modifier = Modifier.fillMaxSize(),
+        ) { subView ->
+        when (subView) {
             KamuSubView.VINYL -> KamuVinylCollectionView(
                 summary = vinylSummary,
                 totalListenMs = uiState.listeningStats.totalListenMs,
@@ -307,6 +329,7 @@ fun KamuTabContent(
                     }
                 }
             }
+        }
         }
     }
 }
