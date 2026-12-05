@@ -8,6 +8,7 @@ import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.LocalAnimatedVisibilityScope
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -70,7 +71,9 @@ fun MusicApp(
             startDestination = Routes.LIBRARY,
         ) {
             composable(Routes.LIBRARY) { backStackEntry ->
-                val animatedVisibilityScope = backStackEntry
+                val animatedVisibilityScope = LocalAnimatedVisibilityScope.current
+                    ?: backStackEntry as? AnimatedVisibilityScope
+                    ?: error("No AnimatedVisibilityScope")
                 LibraryScreen(
                     uiState = uiState,
                 onRetryHome = { viewModel.loadHomeFeed(forceRefresh = true) },
@@ -120,7 +123,9 @@ fun MusicApp(
             popEnterTransition = { fadeIn(tween(200)) },
             popExitTransition = { fadeOut(tween(240)) },
         ) { backStackEntry ->
-            val animatedVisibilityScope = backStackEntry
+            val animatedVisibilityScope = LocalAnimatedVisibilityScope.current
+                ?: backStackEntry as? AnimatedVisibilityScope
+                ?: error("No AnimatedVisibilityScope")
             NowPlayingScreen(
                 uiState = uiState,
                 onVisibilityChanged = viewModel::setNowPlayingVisible,
