@@ -6,6 +6,9 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -60,13 +63,16 @@ fun MusicApp(
         }
     }
 
-    NavHost(
-        navController = navController,
-        startDestination = Routes.LIBRARY,
-    ) {
-        composable(Routes.LIBRARY) {
-            LibraryScreen(
-                uiState = uiState,
+    SharedTransitionLayout {
+        val sharedTransitionScope = this
+        NavHost(
+            navController = navController,
+            startDestination = Routes.LIBRARY,
+        ) {
+            composable(Routes.LIBRARY) { backStackEntry ->
+                val animatedVisibilityScope = backStackEntry
+                LibraryScreen(
+                    uiState = uiState,
                 onRetryHome = { viewModel.loadHomeFeed(forceRefresh = true) },
                 onSelectMood = viewModel::selectMood,
                 onSearchQueryTyping = viewModel::onSearchQueryTyping,
@@ -103,25 +109,18 @@ fun MusicApp(
                 onSetSleepTimerMinutes = viewModel::setSleepTimerMinutes,
                 onOpenNowPlaying = { navController.navigate(Routes.NOW_PLAYING) },
                 onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                sharedTransitionScope = sharedTransitionScope,
+                animatedVisibilityScope = animatedVisibilityScope,
             )
         }
         composable(
             route = Routes.NOW_PLAYING,
-            enterTransition = {
-                slideInVertically(
-                    animationSpec = tween(320, easing = FastOutSlowInEasing),
-                    initialOffsetY = { fullHeight -> fullHeight },
-                ) + fadeIn(tween(200))
-            },
+            enterTransition = { fadeIn(tween(320)) },
             exitTransition = { fadeOut(tween(160)) },
             popEnterTransition = { fadeIn(tween(200)) },
-            popExitTransition = {
-                slideOutVertically(
-                    animationSpec = tween(300, easing = FastOutLinearInEasing),
-                    targetOffsetY = { fullHeight -> fullHeight },
-                ) + fadeOut(tween(180))
-            },
-        ) {
+            popExitTransition = { fadeOut(tween(240)) },
+        ) { backStackEntry ->
+            val animatedVisibilityScope = backStackEntry
             NowPlayingScreen(
                 uiState = uiState,
                 onVisibilityChanged = viewModel::setNowPlayingVisible,
@@ -145,6 +144,8 @@ fun MusicApp(
                 onCycleRepeat = viewModel::cycleRepeatMode,
                 onSetSleepTimerMinutes = viewModel::setSleepTimerMinutes,
                 onRetryPlayback = viewModel::retryCurrentPlayback,
+                sharedTransitionScope = sharedTransitionScope,
+                animatedVisibilityScope = animatedVisibilityScope,
             )
         }
         composable(Routes.SETTINGS) {
@@ -168,5 +169,6 @@ fun MusicApp(
                 onNavigateBack = { navController.popBackStack() },
             )
         }
+    }
     }
 }

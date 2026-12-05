@@ -1,5 +1,7 @@
 package com.example.musicbase.ui
 
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -138,6 +140,8 @@ fun FloatingLiquidGlassMiniPlayer(
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
     onClick: () -> Unit,
+    sharedTransitionScope: SharedTransitionScope,
+    animatedVisibilityScope: AnimatedVisibilityScope,
     modifier: Modifier = Modifier,
 ) {
     val safeP = collapseProgress.fastCoerceIn(0f, 1f)
@@ -221,15 +225,21 @@ fun FloatingLiquidGlassMiniPlayer(
                 .padding(start = 10.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ArtworkImage(
-                uri = track.artworkUri,
-                contentDescription = track.title,
-                cornerRadius = artworkSize / 2,
-                placeholderIconSize = 18.dp,
-                modifier = Modifier
-                    .size(artworkSize)
-                    .clip(CircleShape),
-            )
+            with(sharedTransitionScope) {
+                ArtworkImage(
+                    uri = track.artworkUri,
+                    contentDescription = track.title,
+                    cornerRadius = artworkSize / 2,
+                    placeholderIconSize = 18.dp,
+                    modifier = Modifier
+                        .size(artworkSize)
+                        .clip(CircleShape)
+                        .sharedElement(
+                            sharedContentState = rememberSharedContentState(key = "track-artwork"),
+                            animatedVisibilityScope = animatedVisibilityScope,
+                        ),
+                )
+            }
             Spacer(modifier = Modifier.width(10.dp))
             val displayTitle = remember(track.title, track.artist) {
                 val (cleaned, _) = LyricsParser.cleanQueryMetadata(track.title, track.artist)

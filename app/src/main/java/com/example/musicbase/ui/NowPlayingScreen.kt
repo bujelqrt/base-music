@@ -3,6 +3,8 @@ package com.example.musicbase.ui
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -128,6 +130,8 @@ fun NowPlayingScreen(
     onSkipNext: () -> Unit,
     onSeekTo: (Long) -> Unit,
     onSetVolume: (Float) -> Unit,
+    sharedTransitionScope: SharedTransitionScope,
+    animatedVisibilityScope: AnimatedVisibilityScope,
     onAdjustLyricsOffset: (Long) -> Unit,
     onResetLyricsOffset: () -> Unit,
     onToggleShuffle: () -> Unit,
@@ -380,16 +384,23 @@ fun NowPlayingScreen(
                                     if (mode == 0) {
                                         Box(modifier = Modifier.fillMaxSize()) {
                                             if (track.artworkUri != null) {
-                                                ArtworkImage(
-                                                    uri = maxResArtworkUri ?: track.artworkUri,
-                                                    fallbackUri = if (maxResArtworkUri != null) track.artworkUri else null,
-                                                    contentDescription = stringResource(R.string.cd_artwork_placeholder),
-                                                    cornerRadius = 0.dp,
-                                                    placeholderIconSize = 64.dp,
-                                                    contentScale = ContentScale.Crop,
-                                                    maxDimensionPx = 1024,
-                                                    modifier = Modifier.fillMaxSize(),
-                                                )
+                                                with(sharedTransitionScope) {
+                                                    ArtworkImage(
+                                                        uri = maxResArtworkUri ?: track.artworkUri,
+                                                        fallbackUri = if (maxResArtworkUri != null) track.artworkUri else null,
+                                                        contentDescription = stringResource(R.string.cd_artwork_placeholder),
+                                                        cornerRadius = 0.dp,
+                                                        placeholderIconSize = 64.dp,
+                                                        contentScale = ContentScale.Crop,
+                                                        maxDimensionPx = 1024,
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .sharedElement(
+                                                                sharedContentState = rememberSharedContentState(key = "track-artwork"),
+                                                                animatedVisibilityScope = animatedVisibilityScope,
+                                                            ),
+                                                    )
+                                                }
                                             } else {
                                                 Box(
                                                     modifier = Modifier
