@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="screen_library">Koleksi Kamu</string>
-    <string name="screen_now_playing">Sedang Diputar</string>
     <string name="now_playing_eyebrow">Diputar dari</string>
     <string name="now_playing_source">YouTube Music</string>
     <string name="now_playing_lyrics_pill">Lirik</string>
@@ -22,7 +21,6 @@
     <string name="home_continue_listening">Lanjutkan mendengarkan</string>
     <string name="cd_open_history">Buka riwayat putar</string>
 
-    <string name="home_loading">Memuat rekomendasi musik…</string>
     <string name="home_error_load">Gagal memuat beranda musik. Periksa koneksi internet lalu coba lagi.</string>
 
     <string name="mood_relax">Relax</string>
@@ -37,11 +35,9 @@
     <string name="mood_lofi">Lo-Fi Fokus</string>
 
     <string name="search_browse_title">Jelajahi suasana &amp; genre</string>
-    <string name="search_results_header">Hasil pencarian</string>
     <string name="search_recent_title">Baru Diputar</string>
     <string name="search_clear_recent">Hapus pencarian terakhir</string>
     <string name="cd_remove_recent_search">Hapus dari pencarian terakhir</string>
-    <string name="search_action_go">Cari</string>
     <string name="search_empty_results">Tidak ada lagu yang cocok. Coba kata kunci lain.</string>
     <string name="cd_clear_search">Hapus pencarian</string>
 
@@ -73,8 +69,6 @@
     <string name="unknown_title">Tanpa judul</string>
     <string name="unknown_artist">Artis tidak diketahui</string>
     <string name="no_track_selected">Belum ada lagu yang diputar.</string>
-    <string name="settings_placeholder">Pengaturan tambahan belum tersedia pada tahap dasar ini.</string>
-
     <string name="cd_open_settings">Buka pengaturan</string>
     <string name="cd_navigate_back">Kembali</string>
     <string name="cd_artwork_placeholder">Sampul lagu</string>
@@ -103,7 +97,6 @@
     <string name="youtube_error_generic">Gagal memuat audio dari YouTube.</string>
     <string name="youtube_error_playback">Gagal memutar stream audio YouTube. Ketuk ulang lagu untuk memperbarui tautan.</string>
 
-    <string name="lyrics_preview_title">Pratinjau lirik</string>
     <string name="lyrics_show_full">Tampilkan lirik</string>
     <string name="lyrics_loading">Memuat lirik…</string>
     <string name="lyrics_unavailable">Lirik belum tersedia untuk lagu ini.</string>
@@ -122,14 +115,10 @@
     <string name="search_empty_songs">Lagu tidak ditemukan.</string>
     <string name="search_collection_track_count">%1$d lagu</string>
     <string name="search_collection_meta">%1$d lagu • %2$s</string>
-    <string name="cd_insert_suggestion">Isi saran pencarian</string>
     <string name="search_suggestions_title">Saran pencarian</string>
 
     <string name="you_summary_plays">Diputar</string>
     <string name="you_summary_time">Durasi</string>
-    <string name="you_summary_liked">Disukai</string>
-    <string name="you_top_artist_prefix">Artis favoritmu:</string>
-    <string name="you_summary_empty_hint">Putar lagu pertamamu untuk mulai mencatat ringkasan musik.</string>
     <string name="you_menu_history">Riwayat</string>
     <string name="you_menu_stats">Statistik dan recap</string>
     <string name="you_menu_equalizer">Ekualiser</string>
@@ -142,13 +131,11 @@
     <string name="you_stats_empty">Belum ada statistik. Putar beberapa lagu dulu untuk melihat recap kamu.</string>
     <string name="you_stats_reset">Reset statistik</string>
     <string name="you_eq_active">Aktif</string>
-    <string name="you_eq_toggle">Aktifkan ekualiser</string>
     <string name="you_eq_unavailable">Putar satu lagu terlebih dahulu agar mesin ekualiser aktif di perangkat ini.</string>
     <string name="you_eq_presets">Preset</string>
     <string name="you_eq_open_system">Ekualiser sistem</string>
     <string name="you_sleep_timer_desc">Musik akan otomatis dijeda saat hitungan mundur habis.</string>
     <string name="you_sleep_timer_off">Matikan timer</string>
-    <string name="you_about_version">Versi 0.1.0</string>
     <string name="you_about_desc">Pemutar musik streaming Android dengan antarmuka Liquid Glass, lirik sinkron per kata, antrean pintar, dan ekualiser audio bawaan.</string>
     <string name="about_developer_section">Pengembang</string>
     <string name="about_developer_name">pai</string>
@@ -171,7 +158,6 @@
     <string name="vinyl_tier_silver">Piringan Perak</string>
     <string name="vinyl_tier_gold">Piringan Emas</string>
     <string name="vinyl_tier_platinum">Piringan Platinum</string>
-    <string name="vinyl_status_spinning">Berputar</string>
     <string name="vinyl_max_tier">Tingkat piringan tertinggi tercapai</string>
     <string name="vinyl_tiers_section">Tingkatan Piringan</string>
     <string name="vinyl_badges_section">Lencana Musik</string>
@@ -201,14 +187,12 @@
     <string name="queue_action_repeat">Ulang</string>
     <string name="queue_action_timer">Pengatur Waktu</string>
     <string name="cd_reorder_queue">Geser untuk ubah urutan</string>
-    <string name="queue_now_playing">Sedang diputar</string>
     <string name="queue_manual_section">Dalam Antrean</string>
     <string name="queue_clear_manual">Bersihkan</string>
     <string name="queue_up_next">Berikutnya</string>
     <string name="queue_empty">Antrean masih kosong.</string>
     <string name="queue_swipe_hint">Geser kanan lagu mana saja untuk masuk antrean, atau biarkan radio otomatis melanjutkan.</string>
     <string name="cd_remove_queue">Hapus dari antrean</string>
-    <string name="cd_move_queue_up">Naikkan urutan</string>
     <string name="swipe_add_to_queue">Tambahkan ke antrean</string>
     <string name="swipe_queue_short">Antrean</string>
     <string name="queue_added_toast">Ditambahkan ke antrean</string>
@@ -221,8 +205,6 @@
     <string name="koleksi_filter_downloads">Unduhan</string>
     <string name="koleksi_downloads_title">Unduhan Offline</string>
     <string name="koleksi_downloads_empty">Belum ada lagu yang diunduh. Ketuk ikon unduh di layar Sedang Diputar agar bisa diputar tanpa kuota.</string>
-    <string name="koleksi_downloads_delete_all">Hapus semua</string>
-
     <string name="settings_playback_section">Pemutaran</string>
     <string name="settings_gapless_title">Pemutaran tanpa jeda</string>
     <string name="settings_gapless_desc">Siapkan lagu berikutnya lebih awal agar jeda antar lagu lebih pendek.</string>
