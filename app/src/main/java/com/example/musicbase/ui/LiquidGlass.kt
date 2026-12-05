@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -148,6 +149,8 @@ fun FloatingLiquidGlassMiniPlayer(
 
     val pillShape = RoundedCornerShape(30.dp)
     val pillHeight = lerp(64.dp, 60.dp, safeP)
+    val density = LocalDensity.current
+    val dragUpThresholdPx = with(density) { 48.dp.toPx() }
     val artworkSize = lerp(44.dp, 40.dp, safeP)
     val playSize = lerp(40.dp, 36.dp, safeP)
     val actionSize = lerp(40.dp, 36.dp, safeP)
@@ -173,7 +176,23 @@ fun FloatingLiquidGlassMiniPlayer(
             .clickable(
                 onClickLabel = stringResource(R.string.cd_mini_player),
                 onClick = onClick,
-            ),
+            )
+            .pointerInput(onClick, dragUpThresholdPx) {
+                var totalDrag = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { totalDrag = 0f },
+                    onVerticalDrag = { change, dragAmount ->
+                        totalDrag += dragAmount
+                        change.consume()
+                    },
+                    onDragEnd = {
+                        if (totalDrag < -dragUpThresholdPx) {
+                            onClick()
+                        }
+                    },
+                    onDragCancel = { },
+                )
+            },
     ) {
         // Sleek live progress bar tucked along the top edge of the glass pill
         Box(
