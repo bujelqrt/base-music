@@ -122,6 +122,7 @@ data class PlayerUiState(
     val queueToastEvent: QueueToastEvent? = null,
     val sleepTimerRemainingMs: Long? = null,
     val isPlaying: Boolean = false,
+    val volume: Float = 1f,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val isShuffleEnabled: Boolean = false,
@@ -364,8 +365,14 @@ class PlayerViewModel(
         audioSettingsStore.save(next)
         _uiState.update { it.copy(audioPreferences = next) }
         if (clamped == 0) {
-            controller?.volume = 1f
+            controller?.volume = _uiState.value.volume
         }
+    }
+
+    fun setVolume(value: Float) {
+        val clamped = value.coerceIn(0f, 1f)
+        controller?.volume = clamped
+        _uiState.update { it.copy(volume = clamped) }
     }
 
     fun setNormalizeVolume(enabled: Boolean) {
@@ -2214,9 +2221,9 @@ class PlayerViewModel(
                 positionMs = position,
                 durationMs = duration,
                 crossfadeSeconds = crossfadeSec,
-            )
-        } else if (mediaController.volume < 0.99f) {
-            mediaController.volume = 1f
+            ) * _uiState.value.volume
+        } else if (mediaController.volume < _uiState.value.volume * 0.99f) {
+            mediaController.volume = _uiState.value.volume
         }
         _uiState.update { it.copy(positionMs = position, durationMs = duration) }
         maybePreloadNextTrack(position, duration)

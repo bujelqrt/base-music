@@ -4,6 +4,12 @@
     <string name="now_playing_eyebrow">Diputar dari</string>
     <string name="now_playing_source">YouTube Music</string>
     <string name="now_playing_lyrics_pill">Lirik</string>
+    <string name="player_tab_cover">Cover</string>
+    <string name="player_tab_lyrics">Lirik</string>
+    <string name="player_more_actions">Aksi lain</string>
+    <string name="cd_expand_lyrics">Buka lirik layar penuh</string>
+    <string name="cd_mute">Bisukan suara</string>
+    <string name="cd_unmute">Nyalakan suara</string>
     <string name="screen_settings">Pengaturan</string>
 
     <string name="nav_home">Beranda</string>

@@ -138,6 +138,7 @@ fun MusicApp(
                 onSkipPrevious = viewModel::skipPrevious,
                 onSkipNext = viewModel::skipNext,
                 onSeekTo = viewModel::seekTo,
+                onSetVolume = viewModel::setVolume,
                 onAdjustLyricsOffset = viewModel::adjustLyricsOffset,
                 onResetLyricsOffset = viewModel::resetLyricsOffset,
                 onToggleShuffle = viewModel::toggleShuffle,
