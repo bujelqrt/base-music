@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -100,6 +101,7 @@ import com.example.musicbase.data.youtube.YouTubeHomeSection
 import com.example.musicbase.data.youtube.YouTubeMusicParser
 import com.example.musicbase.data.youtube.YouTubeSearchItem
 import com.example.musicbase.player.PlayerUiState
+import com.example.musicbase.player.SearchFilter
 import com.example.musicbase.player.QueueEntry
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -152,6 +154,7 @@ fun LibraryScreen(
     onSearchQueryTyping: (String) -> Unit,
     onSearchCatalog: (String) -> Unit,
     onClearSearch: () -> Unit,
+    onSearchFilterChange: (SearchFilter) -> Unit,
     onYouTubeItemClick: (YouTubeSearchItem) -> Unit,
     onSearchCollectionClick: (YouTubeCollectionItem) -> Unit,
     onCloseSearchCollection: () -> Unit,
@@ -349,6 +352,7 @@ fun LibraryScreen(
                             searchQuery = ""
                             onClearSearch()
                         },
+                        onSearchFilterChange = onSearchFilterChange,
                         onOpenSettings = onOpenSettings,
                         uiState = uiState,
                         onYouTubeItemClick = onYouTubeItemClick,
@@ -1430,6 +1434,7 @@ private fun SearchTabContent(
     onSuggestionFill: (String) -> Unit,
     onGenreClick: (String) -> Unit,
     onClear: () -> Unit,
+    onSearchFilterChange: (SearchFilter) -> Unit,
     onOpenSettings: () -> Unit,
     uiState: PlayerUiState,
     onYouTubeItemClick: (YouTubeSearchItem) -> Unit,
@@ -1774,6 +1779,7 @@ private fun SearchTabContent(
                     )
                 }
 
+                val filter = uiState.searchFilter
                 val hasLiveContent = uiState.searchSuggestions.isNotEmpty() ||
                     uiState.spotifyResults.isNotEmpty() ||
                     uiState.isSearchingSpotify ||
@@ -1781,12 +1787,26 @@ private fun SearchTabContent(
                     uiState.searchPlaylists.isNotEmpty() ||
                     uiState.searchResults.isNotEmpty()
                 when {
-                    hasLiveContent -> {
+                    hasLiveContent || filter != SearchFilter.ALL -> {
+                        val showSpotify = filter == SearchFilter.ALL || filter == SearchFilter.SONG
+                        val showSongs = filter == SearchFilter.ALL || filter == SearchFilter.SONG
+                        val showAlbums = filter == SearchFilter.ALL || filter == SearchFilter.ALBUM
+                        val showPlaylists = filter == SearchFilter.ALL || filter == SearchFilter.PLAYLIST
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(top = 4.dp, bottom = bottomContentPadding),
+                            contentPadding = PaddingValues(top = 2.dp, bottom = bottomContentPadding),
                         ) {
-                            if (uiState.searchSuggestions.isNotEmpty()) {
+                            item(key = "search_filters") {
+                                SearchFilterRow(
+                                    selected = filter,
+                                    onSelect = { selected ->
+                                        focusManager.clearFocus()
+                                        onSearchFilterChange(selected)
+                                    },
+                                )
+                            }
+
+                            if (filter == SearchFilter.ALL && uiState.searchSuggestions.isNotEmpty()) {
                                 items(
                                     items = uiState.searchSuggestions,
                                     key = { suggestion -> "suggest_$suggestion" },
@@ -1808,7 +1828,7 @@ private fun SearchTabContent(
                                 }
                             }
 
-                            if (uiState.spotifyResults.isNotEmpty() || uiState.isSearchingSpotify) {
+                            if (showSpotify && (uiState.spotifyResults.isNotEmpty() || uiState.isSearchingSpotify)) {
                                 item(key = "spotify_header") {
                                     Row(
                                         modifier = Modifier
@@ -1874,33 +1894,83 @@ private fun SearchTabContent(
                                 }
                             }
 
-                            if (uiState.searchAlbums.isNotEmpty()) {
-                                item(key = "search_albums") {
-                                    SearchCollectionSection(
-                                        title = stringResource(R.string.search_albums_title),
+                            if (showAlbums) {
+                                if (filter == SearchFilter.ALL) {
+                                    if (uiState.searchAlbums.isNotEmpty()) {
+                                        item(key = "search_albums") {
+                                            SearchCollectionSection(
+                                                title = stringResource(R.string.search_albums_title),
+                                                items = uiState.searchAlbums,
+                                                onCollectionClick = { item ->
+                                                    focusManager.clearFocus()
+                                                    onSearchCollectionClick(item)
+                                                },
+                                            )
+                                        }
+                                    }
+                                } else if (uiState.searchAlbums.isEmpty()) {
+                                    item(key = "search_albums_empty") {
+                                        SearchFilterEmptyHint(stringResource(R.string.search_empty_albums))
+                                    }
+                                } else {
+                                    items(
                                         items = uiState.searchAlbums,
-                                        onCollectionClick = { item ->
-                                            focusManager.clearFocus()
-                                            onSearchCollectionClick(item)
-                                        },
-                                    )
+                                        key = { item -> "${item.kind}_${item.browseId}" },
+                                    ) { item ->
+                                        SearchCollectionRow(
+                                            item = item,
+                                            onClick = {
+                                                focusManager.clearFocus()
+                                                onSearchCollectionClick(item)
+                                            },
+                                        )
+                                    }
                                 }
                             }
 
-                            if (uiState.searchPlaylists.isNotEmpty()) {
-                                item(key = "search_playlists") {
-                                    SearchCollectionSection(
-                                        title = stringResource(R.string.search_playlists_title),
+                            if (showPlaylists) {
+                                if (filter == SearchFilter.ALL) {
+                                    if (uiState.searchPlaylists.isNotEmpty()) {
+                                        item(key = "search_playlists") {
+                                            SearchCollectionSection(
+                                                title = stringResource(R.string.search_playlists_title),
+                                                items = uiState.searchPlaylists,
+                                                onCollectionClick = { item ->
+                                                    focusManager.clearFocus()
+                                                    onSearchCollectionClick(item)
+                                                },
+                                            )
+                                        }
+                                    }
+                                } else if (uiState.searchPlaylists.isEmpty()) {
+                                    item(key = "search_playlists_empty") {
+                                        SearchFilterEmptyHint(stringResource(R.string.search_empty_playlists))
+                                    }
+                                } else {
+                                    items(
                                         items = uiState.searchPlaylists,
-                                        onCollectionClick = { item ->
-                                            focusManager.clearFocus()
-                                            onSearchCollectionClick(item)
-                                        },
-                                    )
+                                        key = { item -> "${item.kind}_${item.browseId}" },
+                                    ) { item ->
+                                        SearchCollectionRow(
+                                            item = item,
+                                            onClick = {
+                                                focusManager.clearFocus()
+                                                onSearchCollectionClick(item)
+                                            },
+                                        )
+                                    }
                                 }
                             }
 
-                            if (uiState.searchResults.isNotEmpty()) {
+                            if (showSongs) {
+                                if (filter == SearchFilter.SONG &&
+                                    uiState.searchResults.isEmpty() &&
+                                    uiState.spotifyResults.isEmpty()
+                                ) {
+                                    item(key = "search_songs_empty") {
+                                        SearchFilterEmptyHint(stringResource(R.string.search_empty_songs))
+                                    }
+                                }
                                 items(
                                     items = uiState.searchResults,
                                     key = { item -> "search_${item.videoId}" },
@@ -2071,6 +2141,103 @@ private fun SearchTabContent(
 }
 
 @Composable
+private fun SearchFilterRow(
+    selected: SearchFilter,
+    onSelect: (SearchFilter) -> Unit,
+) {
+    val options = listOf(
+        SearchFilter.ALL to R.string.search_filter_all,
+        SearchFilter.PLAYLIST to R.string.search_playlists_title,
+        SearchFilter.SONG to R.string.search_song_type_prefix,
+        SearchFilter.ALBUM to R.string.search_albums_title,
+    )
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(
+            items = options,
+            key = { (filter, _) -> "filter_${filter.name}" },
+        ) { (filter, labelRes) ->
+            val isSelected = filter == selected
+            Text(
+                text = stringResource(labelRes),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = if (isSelected) Color.Black else Color.White,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(
+                        if (isSelected) Color.White else Color.White.copy(alpha = 0.10f),
+                    )
+                    .clickable { onSelect(filter) }
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SearchCollectionRow(
+    item: YouTubeCollectionItem,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 68.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ArtworkImage(
+            uri = Uri.parse(item.thumbnailUrl),
+            contentDescription = item.title,
+            cornerRadius = 6.dp,
+            placeholderIconSize = 24.dp,
+            modifier = Modifier.size(52.dp),
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = item.title,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = item.subtitle,
+                fontSize = 12.sp,
+                color = Color.White.copy(alpha = 0.6f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Icon(
+            painter = painterResource(R.drawable.ic_chevron_right),
+            contentDescription = null,
+            tint = Color.White.copy(alpha = 0.45f),
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
+
+@Composable
+private fun SearchFilterEmptyHint(text: String) {
+    Text(
+        text = text,
+        fontSize = 13.sp,
+        color = Color.White.copy(alpha = 0.55f),
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
+    )
+}
+
+@Composable
 private fun SearchCollectionSection(
     title: String,
     items: List<YouTubeCollectionItem>,
@@ -2140,6 +2307,17 @@ private fun SearchCollectionDetailContent(
     onPlayTrack: (YouTubeSearchItem) -> Unit,
     onAddTrack: (YouTubeSearchItem) -> Unit,
 ) {
+    val trackCount = uiState.collectionTracks.size
+    val totalDurationSec = uiState.collectionTracks.sumOf { it.durationSec }
+    val collectionMeta = if (totalDurationSec > 0L) {
+        stringResource(
+            R.string.search_collection_meta,
+            trackCount,
+            formatCollectionDuration(totalDurationSec),
+        )
+    } else {
+        stringResource(R.string.search_collection_track_count, trackCount)
+    }
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -2211,23 +2389,45 @@ private fun SearchCollectionDetailContent(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = collectionMeta,
+                            fontSize = 12.sp,
+                            color = Color.White.copy(alpha = 0.75f),
+                        )
                     }
                 }
 
-                Button(
-                    onClick = {
-                        uiState.collectionTracks.firstOrNull()?.let(onPlayTrack)
-                    },
-                    enabled = uiState.collectionTracks.isNotEmpty() && !uiState.isLoadingCollection,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_play),
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(stringResource(R.string.search_collection_play_all))
+                    val canPlay = uiState.collectionTracks.isNotEmpty() && !uiState.isLoadingCollection
+                    Box(
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (canPlay) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                                },
+                            )
+                            .clickable(enabled = canPlay) {
+                                uiState.collectionTracks.firstOrNull()?.let(onPlayTrack)
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_play),
+                            contentDescription = stringResource(R.string.search_collection_play_all),
+                            tint = Color.Black,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
                 }
             }
         }
@@ -2272,15 +2472,14 @@ private fun SearchCollectionDetailContent(
             }
         }
 
-        items(
+        itemsIndexed(
             items = uiState.collectionTracks,
-            key = { item -> "collection_${item.videoId}" },
-        ) { item ->
+            key = { _, item -> "collection_${item.videoId}" },
+        ) { index, item ->
             val trackId = YouTubeMusicParser.toStableNegativeTrackId(item.videoId)
-            SpotifySearchTrackRow(
-                title = item.title,
-                artist = item.artist,
-                thumbnailUrl = item.thumbnailUrl,
+            CollectionTrackRow(
+                index = index + 1,
+                item = item,
                 isActive = uiState.currentTrack?.id == trackId,
                 isResolving = uiState.resolvingVideoId == item.videoId,
                 onClick = { onPlayTrack(item) },
@@ -2288,6 +2487,99 @@ private fun SearchCollectionDetailContent(
             )
         }
     }
+}
+
+@Composable
+private fun CollectionTrackRow(
+    index: Int,
+    item: YouTubeSearchItem,
+    isActive: Boolean,
+    isResolving: Boolean,
+    onClick: () -> Unit,
+    onAddClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 60.dp)
+            .clickable(onClick = onClick)
+            .padding(start = 16.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier.width(24.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (isResolving) {
+                CircularProgressIndicator(
+                    color = MaterialTheme.colorScheme.primary,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(14.dp),
+                )
+            } else {
+                Text(
+                    text = index.toString(),
+                    fontSize = 12.sp,
+                    color = if (isActive) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        Color.White.copy(alpha = 0.45f)
+                    },
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(6.dp))
+        ArtworkImage(
+            uri = Uri.parse(item.thumbnailUrl),
+            contentDescription = item.title,
+            cornerRadius = 4.dp,
+            placeholderIconSize = 20.dp,
+            modifier = Modifier.size(44.dp),
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = item.title,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = if (isActive) MaterialTheme.colorScheme.primary else Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = item.artist,
+                fontSize = 12.sp,
+                color = Color.White.copy(alpha = 0.6f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (item.durationText.isNotBlank()) {
+            Text(
+                text = item.durationText,
+                fontSize = 12.sp,
+                color = Color.White.copy(alpha = 0.5f),
+            )
+        }
+        IconButton(
+            onClick = onAddClick,
+            modifier = Modifier.size(36.dp),
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_add),
+                contentDescription = stringResource(R.string.cd_add_to_playlist),
+                tint = Color.White.copy(alpha = 0.7f),
+                modifier = Modifier.size(16.dp),
+            )
+        }
+    }
+}
+
+private fun formatCollectionDuration(totalSec: Long): String {
+    val totalMinutes = totalSec / 60
+    val hours = totalMinutes / 60
+    val minutes = totalMinutes % 60
+    return if (hours > 0) "$hours j $minutes mnt" else "$minutes mnt"
 }
 
 @Composable

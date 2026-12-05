@@ -66,6 +66,7 @@ fun MusicApp(
                 onSearchCatalog = viewModel::searchCatalog,
                 onClearSearch = viewModel::clearSearch,
                 onYouTubeItemClick = viewModel::playYouTubeItem,
+                onSearchFilterChange = viewModel::setSearchFilter,
                 onSearchCollectionClick = viewModel::openSearchCollection,
                 onCloseSearchCollection = viewModel::closeSearchCollection,
                 onPlaySearchCollectionTrack = viewModel::playSearchCollectionTrack,

@@ -115,6 +115,12 @@
     <string name="search_collection_play_all">Putar semua</string>
     <string name="search_collection_empty">Belum ada lagu di koleksi ini.</string>
     <string name="search_collection_error">Gagal memuat daftar lagu koleksi.</string>
+    <string name="search_filter_all">Semua</string>
+    <string name="search_empty_albums">Album tidak ditemukan.</string>
+    <string name="search_empty_playlists">Playlist tidak ditemukan.</string>
+    <string name="search_empty_songs">Lagu tidak ditemukan.</string>
+    <string name="search_collection_track_count">%1$d lagu</string>
+    <string name="search_collection_meta">%1$d lagu • %2$s</string>
     <string name="cd_insert_suggestion">Isi saran pencarian</string>
 
     <string name="you_summary_plays">Diputar</string>

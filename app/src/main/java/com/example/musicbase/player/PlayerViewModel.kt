@@ -68,6 +68,13 @@ data class QueueToastEvent(
     val trackTitle: String,
 )
 
+enum class SearchFilter {
+    ALL,
+    PLAYLIST,
+    SONG,
+    ALBUM,
+}
+
 data class PlayerUiState(
     val homeSections: List<YouTubeHomeSection> = emptyList(),
     val isLoadingHome: Boolean = false,
@@ -77,6 +84,7 @@ data class PlayerUiState(
     val searchResults: List<YouTubeSearchItem> = emptyList(),
     val searchAlbums: List<YouTubeCollectionItem> = emptyList(),
     val searchPlaylists: List<YouTubeCollectionItem> = emptyList(),
+    val searchFilter: SearchFilter = SearchFilter.ALL,
     val selectedCollection: YouTubeCollectionItem? = null,
     val collectionTracks: List<YouTubeSearchItem> = emptyList(),
     val isLoadingCollection: Boolean = false,
@@ -1145,6 +1153,10 @@ class PlayerViewModel(
         }
     }
 
+    fun setSearchFilter(filter: SearchFilter) {
+        _uiState.update { it.copy(searchFilter = filter) }
+    }
+
     fun openSearchCollection(collection: YouTubeCollectionItem) {
         collectionTracksJob?.cancel()
         _uiState.update {
@@ -1219,6 +1231,7 @@ class PlayerViewModel(
                 searchResults = emptyList(),
                 searchAlbums = emptyList(),
                 searchPlaylists = emptyList(),
+                searchFilter = SearchFilter.ALL,
                 selectedCollection = null,
                 collectionTracks = emptyList(),
                 isLoadingCollection = false,
