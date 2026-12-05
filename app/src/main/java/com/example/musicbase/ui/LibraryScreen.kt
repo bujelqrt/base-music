@@ -1904,77 +1904,58 @@ private fun SearchTabContent(
                                 }
                             }
 
-                            if (showSpotify && (uiState.spotifyResults.isNotEmpty() || uiState.isSearchingSpotify)) {
-                                item(key = "spotify_header") {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = stringResource(R.string.platform_spotify_title),
-                                                fontSize = 15.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = Color.White,
-                                            )
-                                            Text(
-                                                text = stringResource(R.string.platform_spotify_subtitle),
-                                                fontSize = 12.sp,
-                                                color = Color.White.copy(alpha = 0.55f),
-                                            )
-                                        }
-                                        if (uiState.isSearchingSpotify) {
-                                            CircularProgressIndicator(
-                                                color = MaterialTheme.colorScheme.primary,
-                                                strokeWidth = 2.dp,
-                                                modifier = Modifier.size(16.dp),
-                                            )
-                                        }
+                            if (showSongs && !uiState.isSuggestionMode) {
+                                if (filter == SearchFilter.SONG &&
+                                    uiState.searchResults.isEmpty() &&
+                                    uiState.spotifyResults.isEmpty()
+                                ) {
+                                    item(key = "search_songs_empty") {
+                                        SearchFilterEmptyHint(stringResource(R.string.search_empty_songs))
                                     }
                                 }
-
                                 items(
-                                    items = uiState.spotifyResults,
-                                    key = { item -> "spotify_${item.spotifyId}" },
+                                    items = uiState.searchResults,
+                                    key = { item -> "search_${item.videoId}" },
                                 ) { item ->
+                                    val trackId = YouTubeMusicParser.toStableNegativeTrackId(item.videoId)
                                     SwipeToQueueRow(
-                                        onAddToQueue = { onAddPlatformTrackToQueue(item) },
+                                        onAddToQueue = {
+                                            onAddToQueue(
+                                                QueueEntry(
+                                                    videoId = item.videoId,
+                                                    title = item.title,
+                                                    artist = item.artist,
+                                                    durationSec = item.durationSec,
+                                                    thumbnailUrl = item.thumbnailUrl,
+                                                ),
+                                            )
+                                        },
                                         contentBackground = baseBackgroundColor,
                                     ) {
-                                        PlatformTrackRow(
+                                        SpotifySearchTrackRow(
                                             title = item.title,
                                             artist = item.artist,
                                             thumbnailUrl = item.thumbnailUrl,
-                                            durationMs = item.durationMs,
-                                            isResolving = uiState.resolvingVideoId == "sp:${item.spotifyId}",
+                                            isActive = uiState.currentTrack?.id == trackId,
+                                            isResolving = uiState.resolvingVideoId == item.videoId,
                                             onClick = {
                                                 focusManager.clearFocus()
-                                                onPlatformTrackClick(item)
+                                                onYouTubeItemClick(item)
+                                            },
+                                            onAddClick = {
+                                                pendingPlaylistTrack = SavedTrack(
+                                                    videoId = item.videoId,
+                                                    title = cleanHomeDisplayTitle(item.title, item.artist),
+                                                    artist = item.artist,
+                                                    durationSec = item.durationSec,
+                                                    thumbnailUrl = item.thumbnailUrl,
+                                                    addedAtMs = System.currentTimeMillis(),
+                                                )
                                             },
                                         )
                                     }
                                 }
-
-                                uiState.spotifyErrorMessage?.takeIf { it.isNotBlank() }?.let { message ->
-                                    item(key = "spotify_error") {
-                                        Text(
-                                            text = message,
-                                            fontSize = 12.sp,
-                                            color = Color(0xFFFFB4AB),
-                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                                        )
-                                    }
-                                }
-
-                                if (uiState.searchResults.isNotEmpty()) {
-                                    item(key = "spotify_gap") {
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                    }
-                                }
                             }
-
                             if (showAlbums && !uiState.isSuggestionMode) {
                                 if (filter == SearchFilter.ALL) {
                                     if (uiState.searchAlbums.isNotEmpty()) {
@@ -2049,58 +2030,71 @@ private fun SearchTabContent(
                                 }
                             }
 
-                            if (showSongs && !uiState.isSuggestionMode) {
-                                if (filter == SearchFilter.SONG &&
-                                    uiState.searchResults.isEmpty() &&
-                                    uiState.spotifyResults.isEmpty()
-                                ) {
-                                    item(key = "search_songs_empty") {
-                                        SearchFilterEmptyHint(stringResource(R.string.search_empty_songs))
+                            if (showSpotify && (uiState.spotifyResults.isNotEmpty() || uiState.isSearchingSpotify)) {
+                                item(key = "spotify_header") {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = stringResource(R.string.platform_spotify_title),
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White,
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.platform_spotify_subtitle),
+                                                fontSize = 12.sp,
+                                                color = Color.White.copy(alpha = 0.55f),
+                                            )
+                                        }
+                                        if (uiState.isSearchingSpotify) {
+                                            CircularProgressIndicator(
+                                                color = MaterialTheme.colorScheme.primary,
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
                                     }
                                 }
+
                                 items(
-                                    items = uiState.searchResults,
-                                    key = { item -> "search_${item.videoId}" },
+                                    items = uiState.spotifyResults,
+                                    key = { item -> "spotify_${item.spotifyId}" },
                                 ) { item ->
-                                    val trackId = YouTubeMusicParser.toStableNegativeTrackId(item.videoId)
                                     SwipeToQueueRow(
-                                        onAddToQueue = {
-                                            onAddToQueue(
-                                                QueueEntry(
-                                                    videoId = item.videoId,
-                                                    title = item.title,
-                                                    artist = item.artist,
-                                                    durationSec = item.durationSec,
-                                                    thumbnailUrl = item.thumbnailUrl,
-                                                ),
-                                            )
-                                        },
+                                        onAddToQueue = { onAddPlatformTrackToQueue(item) },
                                         contentBackground = baseBackgroundColor,
                                     ) {
-                                        SpotifySearchTrackRow(
+                                        PlatformTrackRow(
                                             title = item.title,
                                             artist = item.artist,
                                             thumbnailUrl = item.thumbnailUrl,
-                                            isActive = uiState.currentTrack?.id == trackId,
-                                            isResolving = uiState.resolvingVideoId == item.videoId,
+                                            durationMs = item.durationMs,
+                                            isResolving = uiState.resolvingVideoId == "sp:${item.spotifyId}",
                                             onClick = {
                                                 focusManager.clearFocus()
-                                                onYouTubeItemClick(item)
-                                            },
-                                            onAddClick = {
-                                                pendingPlaylistTrack = SavedTrack(
-                                                    videoId = item.videoId,
-                                                    title = cleanHomeDisplayTitle(item.title, item.artist),
-                                                    artist = item.artist,
-                                                    durationSec = item.durationSec,
-                                                    thumbnailUrl = item.thumbnailUrl,
-                                                    addedAtMs = System.currentTimeMillis(),
-                                                )
+                                                onPlatformTrackClick(item)
                                             },
                                         )
                                     }
                                 }
+
+                                uiState.spotifyErrorMessage?.takeIf { it.isNotBlank() }?.let { message ->
+                                    item(key = "spotify_error") {
+                                        Text(
+                                            text = message,
+                                            fontSize = 12.sp,
+                                            color = Color(0xFFFFB4AB),
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                        )
+                                    }
+                                }
                             }
+
                         }
                     }
 
