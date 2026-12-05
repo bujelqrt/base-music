@@ -92,7 +92,16 @@ class YouTubeRangeHttpDataSource(
                     return C.RESULT_END_OF_INPUT
                 }
                 if (!openNextChunk(isFirstChunk = false)) {
-                    return C.RESULT_END_OF_INPUT
+                    // Potongan gagal dimuat padahal lagu belum habis: laporkan sebagai error
+                    // supaya ExoPlayer mengulang atau memicu pemulihan tautan. Sebelumnya
+                    // kondisi ini dianggap akhir lagu, jadi musik berhenti diam-diam di tengah.
+                    val moreDataExpected = requestedRemaining != 0L &&
+                        totalLength != C.LENGTH_UNSET.toLong() &&
+                        currentPosition < totalLength
+                    if (!moreDataExpected) {
+                        return C.RESULT_END_OF_INPUT
+                    }
+                    throw IOException("Gagal memuat potongan stream di byte $currentPosition")
                 }
                 continue
             }

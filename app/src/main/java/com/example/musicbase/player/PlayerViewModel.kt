@@ -1192,6 +1192,7 @@ class PlayerViewModel(
                 collectionTracks = emptyList(),
                 isLoadingCollection = true,
                 collectionErrorMessage = null,
+                onlineErrorMessage = null,
             )
         }
         collectionTracksJob = viewModelScope.launch {

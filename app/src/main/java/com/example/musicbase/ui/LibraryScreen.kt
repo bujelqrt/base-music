@@ -51,6 +51,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -2620,6 +2621,24 @@ private fun SearchCollectionDetailContent(
                     message = message,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 )
+            }
+        }
+
+        // Kegagalan pemutaran (mis. tautan stream ditolak di tengah lagu) sebelumnya tidak
+        // tampil di halaman ini, sehingga lagu yang diketuk seolah tidak mau diputar.
+        uiState.onlineErrorMessage?.takeIf { it.isNotBlank() }?.let { message ->
+            item(key = "collection_playback_error") {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    ErrorBanner(message = message)
+                    val retryItem = uiState.collectionTracks.firstOrNull { track ->
+                        track.videoId == uiState.currentSavedTrack?.videoId
+                    }
+                    if (retryItem != null) {
+                        TextButton(onClick = { onPlayTrack(retryItem) }) {
+                            Text(stringResource(R.string.action_retry))
+                        }
+                    }
+                }
             }
         }
 
