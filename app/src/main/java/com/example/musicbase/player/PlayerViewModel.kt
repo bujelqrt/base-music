@@ -1078,6 +1078,11 @@ class PlayerViewModel(
         }
         if (!playlistIntent && trimmed.length >= MIN_SPOTIFY_QUERY_LENGTH) {
             startSpotifySearch(trimmed, limit = 10)
+        } else {
+            // Kueri ini tidak memakai Spotify; pastikan status memuat tidak tertahan
+            // dari pencarian sebelumnya.
+            spotifySearchJob?.cancel()
+            _uiState.update { it.copy(isSearchingSpotify = false, spotifyResults = emptyList()) }
         }
 
         searchCatalogJob?.cancel()
@@ -1295,9 +1300,11 @@ class PlayerViewModel(
 
     private fun startSpotifySearch(query: String, limit: Int) {
         spotifySearchJob?.cancel()
+        // Tandai sedang mencari sebelum debounce supaya UI tidak sempat menampilkan
+        // hasil setengah jadi lalu berubah lagi saat permintaan Spotify dimulai.
+        _uiState.update { it.copy(isSearchingSpotify = true, spotifyErrorMessage = null) }
         spotifySearchJob = viewModelScope.launch {
             delay(SPOTIFY_SEARCH_DEBOUNCE_MS)
-            _uiState.update { it.copy(isSearchingSpotify = true, spotifyErrorMessage = null) }
             try {
                 val results = platformCatalog.search(query, limit)
                 _uiState.update {

@@ -1839,6 +1839,8 @@ private fun SearchTabContent(
 
                 val filter = uiState.searchFilter
                 val hasLiveContent = uiState.isSuggestionMode ||
+                    uiState.isSearchingCatalog ||
+                    uiState.isSearchingCollections ||
                     uiState.searchSuggestions.isNotEmpty() ||
                     uiState.spotifyResults.isNotEmpty() ||
                     uiState.isSearchingSpotify ||
@@ -1851,6 +1853,11 @@ private fun SearchTabContent(
                         val showSongs = filter == SearchFilter.ALL || filter == SearchFilter.SONG
                         val showAlbums = filter == SearchFilter.ALL || filter == SearchFilter.ALBUM
                         val showPlaylists = filter == SearchFilter.ALL || filter == SearchFilter.PLAYLIST
+                        // Selama salah satu sumber masih dimuat, tampilkan skeleton saja.
+                        // Hasil muncul sekaligus supaya daftar tidak menyelip bagian per bagian.
+                        val isCatalogLoading = uiState.isSearchingCatalog ||
+                            uiState.isSearchingCollections ||
+                            uiState.isSearchingSpotify
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(top = 2.dp, bottom = bottomContentPadding),
@@ -1904,7 +1911,16 @@ private fun SearchTabContent(
                                 }
                             }
 
-                            if (showSongs && !uiState.isSuggestionMode) {
+                            if (isCatalogLoading && !uiState.isSuggestionMode) {
+                                items(
+                                    count = 7,
+                                    key = { index -> "search_skeleton_$index" },
+                                ) {
+                                    SearchLoadingSkeletonRow()
+                                }
+                            }
+
+                            if (!isCatalogLoading && showSongs && !uiState.isSuggestionMode) {
                                 if (filter == SearchFilter.SONG &&
                                     uiState.searchResults.isEmpty() &&
                                     uiState.spotifyResults.isEmpty()
@@ -1956,7 +1972,7 @@ private fun SearchTabContent(
                                     }
                                 }
                             }
-                            if (showAlbums && !uiState.isSuggestionMode) {
+                            if (!isCatalogLoading && showAlbums && !uiState.isSuggestionMode) {
                                 if (filter == SearchFilter.ALL) {
                                     if (uiState.searchAlbums.isNotEmpty()) {
                                         item(key = "search_albums") {
@@ -1990,7 +2006,7 @@ private fun SearchTabContent(
                                 }
                             }
 
-                            if (showPlaylists && !uiState.isSuggestionMode) {
+                            if (!isCatalogLoading && showPlaylists && !uiState.isSuggestionMode) {
                                 if (filter == SearchFilter.ALL) {
                                     if (uiState.searchPlaylists.isNotEmpty()) {
                                         item(key = "search_playlists") {
@@ -2030,7 +2046,9 @@ private fun SearchTabContent(
                                 }
                             }
 
-                            if (showSpotify && (uiState.spotifyResults.isNotEmpty() || uiState.isSearchingSpotify)) {
+                            if (!isCatalogLoading && showSpotify &&
+                                (uiState.spotifyResults.isNotEmpty() || uiState.isSearchingSpotify)
+                            ) {
                                 item(key = "spotify_header") {
                                     Row(
                                         modifier = Modifier
@@ -2306,6 +2324,54 @@ private fun SearchCollectionRow(
             contentDescription = null,
             tint = Color.White.copy(alpha = 0.45f),
             modifier = Modifier.size(20.dp),
+        )
+    }
+}
+
+/**
+ * Kerangka baris hasil pencarian selama data belum lengkap.
+ * Sengaja tanpa animasi agar tidak menambah kedipan.
+ */
+@Composable
+private fun SearchLoadingSkeletonRow() {
+    val boneColor = Color.White.copy(alpha = 0.07f)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(62.dp)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(boneColor),
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.62f)
+                    .height(12.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(boneColor),
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.38f)
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(boneColor),
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(boneColor),
         )
     }
 }
