@@ -185,16 +185,22 @@ class YouTubeMusicClient(
     suspend fun searchCollections(
         query: String,
         limitPerKind: Int = 6,
+        playlistLimit: Int = limitPerKind,
     ): YouTubeCollectionSearchResult = withContext(Dispatchers.IO) {
         val raw = query.trim()
         if (raw.isEmpty()) return@withContext YouTubeCollectionSearchResult()
 
         val lookup = getOrHarvestSession(forceRefresh = false)
-        val firstTry = fetchCollectionSearch(lookup.session, raw, limitPerKind)
+        val firstTry = fetchCollectionSearch(lookup.session, raw, limitPerKind, playlistLimit)
         if (firstTry.albums.isNotEmpty() || firstTry.playlists.isNotEmpty() || !lookup.fromCache) {
             return@withContext firstTry
         }
-        fetchCollectionSearch(getOrHarvestSession(forceRefresh = true).session, raw, limitPerKind)
+        fetchCollectionSearch(
+            getOrHarvestSession(forceRefresh = true).session,
+            raw,
+            limitPerKind,
+            playlistLimit,
+        )
     }
 
     suspend fun fetchCollectionTracks(
@@ -214,12 +220,13 @@ class YouTubeMusicClient(
         session: YouTubeSession,
         query: String,
         limitPerKind: Int,
+        playlistLimit: Int,
     ): YouTubeCollectionSearchResult {
         val albums = runCatching {
             fetchCollectionItems(session, query, ALBUM_FILTER_PARAMS, KIND_ALBUM, limitPerKind)
         }.getOrDefault(emptyList())
         val playlists = runCatching {
-            fetchCollectionItems(session, query, PLAYLIST_FILTER_PARAMS, KIND_PLAYLIST, limitPerKind)
+            fetchCollectionItems(session, query, PLAYLIST_FILTER_PARAMS, KIND_PLAYLIST, playlistLimit)
         }.getOrDefault(emptyList())
         return YouTubeCollectionSearchResult(albums = albums, playlists = playlists)
     }

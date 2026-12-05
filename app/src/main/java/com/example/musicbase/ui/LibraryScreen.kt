@@ -159,6 +159,7 @@ fun LibraryScreen(
     onSearchCollectionClick: (YouTubeCollectionItem) -> Unit,
     onCloseSearchCollection: () -> Unit,
     onPlaySearchCollectionTrack: (YouTubeSearchItem) -> Unit,
+    onShuffleSearchCollection: () -> Unit,
     onPlatformTrackClick: (PlatformTrack) -> Unit,
     onPlaySavedTrack: (SavedTrack) -> Unit,
     onRemoveRecentTrack: (String) -> Unit,
@@ -359,6 +360,7 @@ fun LibraryScreen(
                         onSearchCollectionClick = onSearchCollectionClick,
                         onCloseSearchCollection = onCloseSearchCollection,
                         onPlaySearchCollectionTrack = onPlaySearchCollectionTrack,
+                        onShuffleSearchCollection = onShuffleSearchCollection,
                         onPlatformTrackClick = onPlatformTrackClick,
                         onPlaySavedTrack = onPlaySavedTrack,
                         onRemoveRecentTrack = onRemoveRecentTrack,
@@ -1441,6 +1443,7 @@ private fun SearchTabContent(
     onSearchCollectionClick: (YouTubeCollectionItem) -> Unit,
     onCloseSearchCollection: () -> Unit,
     onPlaySearchCollectionTrack: (YouTubeSearchItem) -> Unit,
+    onShuffleSearchCollection: () -> Unit,
     onPlatformTrackClick: (PlatformTrack) -> Unit,
     onPlaySavedTrack: (SavedTrack) -> Unit,
     onRemoveRecentTrack: (String) -> Unit,
@@ -1488,6 +1491,7 @@ private fun SearchTabContent(
             bottomContentPadding = bottomContentPadding,
             onBack = onCloseSearchCollection,
             onPlayTrack = onPlaySearchCollectionTrack,
+            onShuffle = onShuffleSearchCollection,
             onAddTrack = { item ->
                 pendingPlaylistTrack = SavedTrack(
                     videoId = item.videoId,
@@ -1943,15 +1947,21 @@ private fun SearchTabContent(
                                         }
                                     }
                                 } else if (uiState.searchPlaylists.isEmpty()) {
-                                    item(key = "search_playlists_empty") {
-                                        SearchFilterEmptyHint(stringResource(R.string.search_empty_playlists))
+                                    if (uiState.isSearchingCollections) {
+                                        item(key = "search_playlists_loading") {
+                                            CollectionSearchLoadingRow()
+                                        }
+                                    } else {
+                                        item(key = "search_playlists_empty") {
+                                            SearchFilterEmptyHint(stringResource(R.string.search_empty_playlists))
+                                        }
                                     }
                                 } else {
                                     items(
                                         items = uiState.searchPlaylists,
                                         key = { item -> "${item.kind}_${item.browseId}" },
                                     ) { item ->
-                                        SearchCollectionRow(
+                                        SearchPlaylistRow(
                                             item = item,
                                             onClick = {
                                                 focusManager.clearFocus()
@@ -2228,6 +2238,70 @@ private fun SearchCollectionRow(
 }
 
 @Composable
+private fun CollectionSearchLoadingRow() {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 20.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        CircularProgressIndicator(
+            color = MaterialTheme.colorScheme.primary,
+            strokeWidth = 2.dp,
+            modifier = Modifier.size(22.dp),
+        )
+    }
+}
+
+@Composable
+private fun SearchPlaylistRow(
+    item: YouTubeCollectionItem,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 68.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ArtworkImage(
+            uri = Uri.parse(item.thumbnailUrl),
+            contentDescription = item.title,
+            cornerRadius = 4.dp,
+            placeholderIconSize = 24.dp,
+            modifier = Modifier.size(56.dp),
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = item.title,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color.White,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = stringResource(R.string.search_playlists_title),
+                fontSize = 13.sp,
+                color = Color.White.copy(alpha = 0.6f),
+                maxLines = 1,
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Icon(
+            painter = painterResource(R.drawable.ic_chevron_right),
+            contentDescription = null,
+            tint = Color.White.copy(alpha = 0.45f),
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
+
+@Composable
 private fun SearchFilterEmptyHint(text: String) {
     Text(
         text = text,
@@ -2305,6 +2379,7 @@ private fun SearchCollectionDetailContent(
     bottomContentPadding: Dp,
     onBack: () -> Unit,
     onPlayTrack: (YouTubeSearchItem) -> Unit,
+    onShuffle: () -> Unit,
     onAddTrack: (YouTubeSearchItem) -> Unit,
 ) {
     val trackCount = uiState.collectionTracks.size
@@ -2353,61 +2428,66 @@ private fun SearchCollectionDetailContent(
                         } else {
                             stringResource(R.string.search_playlists_title)
                         },
-                        fontSize = 13.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.White.copy(alpha = 0.6f),
                         modifier = Modifier.padding(start = 4.dp),
                     )
                 }
 
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
                     ArtworkImage(
                         uri = Uri.parse(collection.thumbnailUrl),
                         contentDescription = collection.title,
-                        cornerRadius = 12.dp,
-                        placeholderIconSize = 36.dp,
-                        modifier = Modifier.size(112.dp),
+                        cornerRadius = 8.dp,
+                        placeholderIconSize = 48.dp,
+                        modifier = Modifier.size(228.dp),
                     )
-                    Spacer(modifier = Modifier.width(16.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = collection.title,
-                            fontSize = 19.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = collection.subtitle,
-                            fontSize = 12.sp,
-                            color = Color.White.copy(alpha = 0.6f),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = collectionMeta,
-                            fontSize = 12.sp,
-                            color = Color.White.copy(alpha = 0.75f),
-                        )
-                    }
+                }
+
+                Column(
+                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp),
+                ) {
+                    Text(
+                        text = collection.title,
+                        fontSize = 26.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = collection.subtitle,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White.copy(alpha = 0.72f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = collectionMeta,
+                        fontSize = 12.sp,
+                        color = Color.White.copy(alpha = 0.6f),
+                    )
                 }
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     val canPlay = uiState.collectionTracks.isNotEmpty() && !uiState.isLoadingCollection
                     Box(
                         modifier = Modifier
-                            .size(52.dp)
+                            .size(56.dp)
                             .clip(CircleShape)
                             .background(
                                 if (canPlay) {
@@ -2425,7 +2505,27 @@ private fun SearchCollectionDetailContent(
                             painter = painterResource(R.drawable.ic_play),
                             contentDescription = stringResource(R.string.search_collection_play_all),
                             tint = Color.Black,
-                            modifier = Modifier.size(24.dp),
+                            modifier = Modifier.size(26.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(16.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .border(
+                                width = 1.dp,
+                                color = Color.White.copy(alpha = 0.35f),
+                                shape = CircleShape,
+                            )
+                            .clickable(enabled = canPlay, onClick = onShuffle),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_shuffle),
+                            contentDescription = stringResource(R.string.search_collection_shuffle),
+                            tint = Color.White.copy(alpha = if (canPlay) 0.9f else 0.35f),
+                            modifier = Modifier.size(22.dp),
                         )
                     }
                 }

@@ -113,6 +113,7 @@
     <string name="search_albums_title">Album</string>
     <string name="search_playlists_title">Playlist</string>
     <string name="search_collection_play_all">Putar semua</string>
+    <string name="search_collection_shuffle">Putar acak</string>
     <string name="search_collection_empty">Belum ada lagu di koleksi ini.</string>
     <string name="search_collection_error">Gagal memuat daftar lagu koleksi.</string>
     <string name="search_filter_all">Semua</string>

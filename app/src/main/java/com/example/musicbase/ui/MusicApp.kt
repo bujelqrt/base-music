@@ -70,6 +70,7 @@ fun MusicApp(
                 onSearchCollectionClick = viewModel::openSearchCollection,
                 onCloseSearchCollection = viewModel::closeSearchCollection,
                 onPlaySearchCollectionTrack = viewModel::playSearchCollectionTrack,
+                onShuffleSearchCollection = viewModel::playSearchCollectionShuffled,
                 onPlatformTrackClick = viewModel::playPlatformTrack,
                 onPlaySavedTrack = viewModel::playSavedTrack,
                 onRemoveRecentTrack = viewModel::removeRecentTrack,

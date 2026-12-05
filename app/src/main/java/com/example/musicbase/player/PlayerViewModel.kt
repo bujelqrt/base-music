@@ -84,6 +84,7 @@ data class PlayerUiState(
     val searchResults: List<YouTubeSearchItem> = emptyList(),
     val searchAlbums: List<YouTubeCollectionItem> = emptyList(),
     val searchPlaylists: List<YouTubeCollectionItem> = emptyList(),
+    val isSearchingCollections: Boolean = false,
     val searchFilter: SearchFilter = SearchFilter.ALL,
     val selectedCollection: YouTubeCollectionItem? = null,
     val collectionTracks: List<YouTubeSearchItem> = emptyList(),
@@ -171,6 +172,7 @@ class PlayerViewModel(
     private var lastAutoEndedTrackId: Long? = null
     private var hasRefreshedHomeFromNetwork: Boolean = false
     private var appShuffleEnabled: Boolean = false
+    private var autoPlaylistFilter: Boolean = false
     private var appRepeatMode: Int = Player.REPEAT_MODE_OFF
     private var playbackQueue: List<QueueEntry> = emptyList()
     private var queueIndex: Int = -1
@@ -1014,7 +1016,8 @@ class PlayerViewModel(
             return
         }
 
-        if (trimmed.length >= MIN_SPOTIFY_QUERY_LENGTH) {
+        val playlistIntent = applyPlaylistIntent(trimmed)
+        if (!playlistIntent && trimmed.length >= MIN_SPOTIFY_QUERY_LENGTH) {
             startSpotifySearch(trimmed, limit = 8)
         }
 
@@ -1079,7 +1082,8 @@ class PlayerViewModel(
             return
         }
 
-        if (trimmed.length >= MIN_SPOTIFY_QUERY_LENGTH) {
+        val playlistIntent = applyPlaylistIntent(trimmed)
+        if (!playlistIntent && trimmed.length >= MIN_SPOTIFY_QUERY_LENGTH) {
             startSpotifySearch(trimmed, limit = 10)
         }
 
@@ -1130,14 +1134,20 @@ class PlayerViewModel(
                 it.copy(
                     searchAlbums = emptyList(),
                     searchPlaylists = emptyList(),
+                    isSearchingCollections = true,
                 )
             }
             try {
-                val result = youTubeMusicClient.searchCollections(query, limitPerKind = 6)
+                val result = youTubeMusicClient.searchCollections(
+                    query = query,
+                    limitPerKind = 6,
+                    playlistLimit = 20,
+                )
                 _uiState.update {
                     it.copy(
                         searchAlbums = result.albums,
                         searchPlaylists = result.playlists,
+                        isSearchingCollections = false,
                     )
                 }
             } catch (e: CancellationException) {
@@ -1147,6 +1157,7 @@ class PlayerViewModel(
                     it.copy(
                         searchAlbums = emptyList(),
                         searchPlaylists = emptyList(),
+                        isSearchingCollections = false,
                     )
                 }
             }
@@ -1154,7 +1165,30 @@ class PlayerViewModel(
     }
 
     fun setSearchFilter(filter: SearchFilter) {
+        autoPlaylistFilter = false
         _uiState.update { it.copy(searchFilter = filter) }
+    }
+
+    /**
+     * Saat kueri jelas meminta playlist (mis. "playlist gen z"), tampilkan playlist saja
+     * agar hasil tidak didominasi lagu satuan. Filter manual pengguna tidak ditimpa.
+     */
+    private fun applyPlaylistIntent(query: String): Boolean {
+        val lower = query.lowercase(Locale.US)
+        val wantsPlaylist = PLAYLIST_INTENT_KEYWORDS.any { lower.contains(it) }
+        when {
+            wantsPlaylist -> {
+                autoPlaylistFilter = true
+                if (_uiState.value.searchFilter != SearchFilter.PLAYLIST) {
+                    _uiState.update { it.copy(searchFilter = SearchFilter.PLAYLIST) }
+                }
+            }
+            autoPlaylistFilter -> {
+                autoPlaylistFilter = false
+                _uiState.update { it.copy(searchFilter = SearchFilter.ALL) }
+            }
+        }
+        return wantsPlaylist
     }
 
     fun openSearchCollection(collection: YouTubeCollectionItem) {
@@ -1202,6 +1236,22 @@ class PlayerViewModel(
         }
     }
 
+    fun playSearchCollectionShuffled() {
+        val tracks = _uiState.value.collectionTracks
+        if (tracks.isEmpty()) return
+        val shuffled = tracks.shuffled()
+        val first = shuffled.first()
+        seedPlaybackQueue(
+            entries = shuffled.map { it.toQueueEntry() },
+            activeVideoId = first.videoId,
+        )
+        resolveAndPlayOnline(
+            queryOrUrl = first.videoId,
+            targetVideoId = first.videoId,
+            preserveQueue = true,
+        )
+    }
+
     fun playSearchCollectionTrack(item: YouTubeSearchItem) {
         val tracks = _uiState.value.collectionTracks
         if (tracks.none { it.videoId == item.videoId }) {
@@ -1225,12 +1275,14 @@ class PlayerViewModel(
         collectionSearchJob?.cancel()
         collectionTracksJob?.cancel()
         spotifySearchJob?.cancel()
+        autoPlaylistFilter = false
         _uiState.update {
             it.copy(
                 searchSuggestions = emptyList(),
                 searchResults = emptyList(),
                 searchAlbums = emptyList(),
                 searchPlaylists = emptyList(),
+                isSearchingCollections = false,
                 searchFilter = SearchFilter.ALL,
                 selectedCollection = null,
                 collectionTracks = emptyList(),
@@ -2225,6 +2277,7 @@ class PlayerViewModel(
         private const val DOWNLOAD_ATTEMPTS = 2
         private const val DOWNLOAD_RETRY_DELAY_MS = 600L
         private const val MIN_SPOTIFY_QUERY_LENGTH = 2
+        private val PLAYLIST_INTENT_KEYWORDS = listOf("playlist", "play list", "mixtape")
         private const val SPOTIFY_SEARCH_DEBOUNCE_MS = 650L
 
         fun provideFactory(
