@@ -270,49 +270,9 @@ fun LibraryScreen(
 
     Scaffold(
         containerColor = backgroundColor,
-        topBar = {
-            if (selectedNav == 2) {
-                TopAppBar(
-                    title = {
-                        Text(
-                            text = stringResource(R.string.screen_library),
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onBackground,
-                        )
-                    },
-                    actions = {
-                        IconButton(
-                            onClick = { showCreatePlaylistDialog = true },
-                            modifier = Modifier.size(48.dp),
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_add),
-                                contentDescription = stringResource(R.string.cd_create_playlist),
-                                tint = MaterialTheme.colorScheme.onBackground,
-                            )
-                        }
-                        IconButton(
-                            onClick = onOpenSettings,
-                            modifier = Modifier.size(48.dp),
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_settings),
-                                contentDescription = stringResource(R.string.cd_open_settings),
-                                tint = MaterialTheme.colorScheme.onBackground,
-                            )
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = backgroundColor,
-                    ),
-                )
-            }
-        },
-    ) { innerPadding ->
+    ) { _ ->
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(top = if (selectedNav == 2) innerPadding.calculateTopPadding() else 0.dp),
+            modifier = Modifier.fillMaxSize(),
         ) {
             Box(
                 modifier = Modifier
@@ -391,26 +351,66 @@ fun LibraryScreen(
                         onCreatePlaylist = onCreatePlaylist,
                     )
 
-                    2 -> KoleksiTabContent(
-                        uiState = uiState,
-                        bottomContentPadding = bottomScrollPadding,
-                        onPlaySavedTrack = onPlaySavedTrack,
-                        onPlayDownloadedTrack = onPlayDownloadedTrack,
-                        onDeleteDownloadedTrack = onDeleteDownloadedTrack,
-                        onAddToQueue = onAddToQueue,
-                        onToggleLikeTrack = onToggleLikeSavedTrack,
-                        onCreatePlaylist = onCreatePlaylist,
-                        onDeletePlaylist = onDeletePlaylist,
-                        onAddTrackToPlaylist = onAddTrackToPlaylist,
-                        onRemoveTrackFromPlaylist = onRemoveTrackFromPlaylist,
-                        onSearchArtist = { artistName ->
-                            searchQuery = artistName
-                            selectedNav = 1
-                            isNavCollapsed = false
-                            onSearchCatalog(artistName)
-                        },
-                        onOpenCreateDialogExternal = { showCreatePlaylistDialog = true },
-                    )
+                    2 -> Column(modifier = Modifier.fillMaxSize()) {
+                        // Header ikut dianimasikan bersama isi tab, jadi judul dan
+                        // konten tidak pernah tampil dari halaman yang berbeda.
+                        TopAppBar(
+                            title = {
+                                Text(
+                                    text = stringResource(R.string.screen_library),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                )
+                            },
+                            actions = {
+                                IconButton(
+                                    onClick = { showCreatePlaylistDialog = true },
+                                    modifier = Modifier.size(48.dp),
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_add),
+                                        contentDescription = stringResource(R.string.cd_create_playlist),
+                                        tint = MaterialTheme.colorScheme.onBackground,
+                                    )
+                                }
+                                IconButton(
+                                    onClick = onOpenSettings,
+                                    modifier = Modifier.size(48.dp),
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_settings),
+                                        contentDescription = stringResource(R.string.cd_open_settings),
+                                        tint = MaterialTheme.colorScheme.onBackground,
+                                    )
+                                }
+                            },
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = backgroundColor,
+                            ),
+                        )
+                        Box(modifier = Modifier.weight(1f)) {
+                            KoleksiTabContent(
+                            uiState = uiState,
+                            bottomContentPadding = bottomScrollPadding,
+                            onPlaySavedTrack = onPlaySavedTrack,
+                            onPlayDownloadedTrack = onPlayDownloadedTrack,
+                            onDeleteDownloadedTrack = onDeleteDownloadedTrack,
+                            onAddToQueue = onAddToQueue,
+                            onToggleLikeTrack = onToggleLikeSavedTrack,
+                            onCreatePlaylist = onCreatePlaylist,
+                            onDeletePlaylist = onDeletePlaylist,
+                            onAddTrackToPlaylist = onAddTrackToPlaylist,
+                            onRemoveTrackFromPlaylist = onRemoveTrackFromPlaylist,
+                            onSearchArtist = { artistName ->
+                                searchQuery = artistName
+                                selectedNav = 1
+                                isNavCollapsed = false
+                                onSearchCatalog(artistName)
+                            },
+                            onOpenCreateDialogExternal = { showCreatePlaylistDialog = true },
+                            )
+                        }
+                    }
 
                     else -> KamuTabContent(
                         uiState = uiState,
