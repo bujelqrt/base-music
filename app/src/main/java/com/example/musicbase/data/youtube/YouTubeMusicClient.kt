@@ -182,6 +182,250 @@ class YouTubeMusicClient(
         }
     }
 
+    suspend fun searchCollections(
+        query: String,
+        limitPerKind: Int = 6,
+    ): YouTubeCollectionSearchResult = withContext(Dispatchers.IO) {
+        val raw = query.trim()
+        if (raw.isEmpty()) return@withContext YouTubeCollectionSearchResult()
+
+        val lookup = getOrHarvestSession(forceRefresh = false)
+        val firstTry = fetchCollectionSearch(lookup.session, raw, limitPerKind)
+        if (firstTry.albums.isNotEmpty() || firstTry.playlists.isNotEmpty() || !lookup.fromCache) {
+            return@withContext firstTry
+        }
+        fetchCollectionSearch(getOrHarvestSession(forceRefresh = true).session, raw, limitPerKind)
+    }
+
+    suspend fun fetchCollectionTracks(
+        collection: YouTubeCollectionItem,
+    ): List<YouTubeSearchItem> = withContext(Dispatchers.IO) {
+        if (collection.browseId.isBlank()) return@withContext emptyList()
+        val lookup = getOrHarvestSession(forceRefresh = false)
+        try {
+            fetchCollectionTracks(lookup.session, collection)
+        } catch (firstError: YouTubeMusicException) {
+            if (!lookup.fromCache) throw firstError
+            fetchCollectionTracks(getOrHarvestSession(forceRefresh = true).session, collection)
+        }
+    }
+
+    private fun fetchCollectionSearch(
+        session: YouTubeSession,
+        query: String,
+        limitPerKind: Int,
+    ): YouTubeCollectionSearchResult {
+        val albums = runCatching {
+            fetchCollectionItems(session, query, ALBUM_FILTER_PARAMS, KIND_ALBUM, limitPerKind)
+        }.getOrDefault(emptyList())
+        val playlists = runCatching {
+            fetchCollectionItems(session, query, PLAYLIST_FILTER_PARAMS, KIND_PLAYLIST, limitPerKind)
+        }.getOrDefault(emptyList())
+        return YouTubeCollectionSearchResult(albums = albums, playlists = playlists)
+    }
+
+    private fun fetchCollectionItems(
+        session: YouTubeSession,
+        query: String,
+        filterParams: String,
+        kind: String,
+        limit: Int,
+    ): List<YouTubeCollectionItem> {
+        val requestBody = JSONObject().apply {
+            put("query", query)
+            put("params", filterParams)
+            put("context", buildContextJson(MUSIC_PROFILE, session.visitorData, gl = "ID"))
+        }
+        val responseText = postInnerTube(MUSIC_SEARCH_URL, session, MUSIC_PROFILE, requestBody)
+        val json = try {
+            JSONObject(responseText)
+        } catch (e: Exception) {
+            throw YouTubeMusicException("YouTube Music search respons tidak valid", e)
+        }
+
+        val shelf = findFirstObject(json, "musicShelfRenderer") ?: return emptyList()
+        val contents = shelf.optJSONArray("contents") ?: return emptyList()
+        val seen = HashSet<String>()
+        val out = mutableListOf<YouTubeCollectionItem>()
+        for (i in 0 until contents.length()) {
+            val renderer = contents.optJSONObject(i)?.optJSONObject("musicResponsiveListItemRenderer")
+                ?: continue
+            val item = parseCollectionItem(renderer, kind) ?: continue
+            if (seen.add(item.browseId)) out.add(item)
+            if (out.size >= limit) break
+        }
+        return out
+    }
+
+    private fun fetchCollectionTracks(
+        session: YouTubeSession,
+        collection: YouTubeCollectionItem,
+    ): List<YouTubeSearchItem> {
+        val requestBody = JSONObject().apply {
+            put("browseId", collection.browseId)
+            put("context", buildContextJson(MUSIC_PROFILE, session.visitorData, gl = "ID"))
+        }
+        val responseText = postInnerTube(MUSIC_BROWSE_URL, session, MUSIC_PROFILE, requestBody)
+        val json = try {
+            JSONObject(responseText)
+        } catch (e: Exception) {
+            throw YouTubeMusicException("YouTube Music browse respons tidak valid", e)
+        }
+
+        val shelf = findFirstObject(json, "musicPlaylistShelfRenderer")
+            ?: findFirstObject(json, "musicShelfRenderer")
+            ?: return emptyList()
+        val contents = shelf.optJSONArray("contents") ?: return emptyList()
+        val fallbackArtist = collectionSubtitleArtist(collection)
+        val seen = HashSet<String>()
+        val out = mutableListOf<YouTubeSearchItem>()
+
+        for (i in 0 until contents.length()) {
+            val renderer = contents.optJSONObject(i)?.optJSONObject("musicResponsiveListItemRenderer")
+                ?: continue
+            val videoId = renderer.optJSONObject("playlistItemData")
+                ?.optNonNullString("videoId")
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?: findWatchVideoId(renderer)
+                ?: continue
+            if (!seen.add(videoId)) continue
+
+            val title = musicFlexColumnText(renderer.optJSONArray("flexColumns"), 0)
+            if (title.isEmpty()) continue
+            val subtitle = musicFlexColumnText(renderer.optJSONArray("flexColumns"), 1)
+                .takeUnless { looksLikePlayCount(it) }
+                .orEmpty()
+            val artist = subtitle.ifBlank { fallbackArtist }.ifBlank { collection.title }
+            val durationText = musicFixedColumnText(renderer.optJSONArray("fixedColumns"), 0)
+            val durationSec = YouTubeMusicParser.parseDurationTextToSeconds(durationText)
+            val thumbnail = extractMusicThumbnail(renderer) ?: collection.thumbnailUrl
+
+            out.add(
+                YouTubeSearchItem(
+                    videoId = videoId,
+                    title = title,
+                    artist = artist,
+                    durationText = if (durationSec > 0L) {
+                        YouTubeMusicParser.formatSecondsDuration(durationSec)
+                    } else {
+                        durationText
+                    },
+                    durationSec = durationSec,
+                    thumbnailUrl = thumbnail,
+                ),
+            )
+        }
+        return out
+    }
+
+    private fun parseCollectionItem(
+        renderer: JSONObject,
+        kind: String,
+    ): YouTubeCollectionItem? {
+        val browseId = renderer.optJSONObject("navigationEndpoint")
+            ?.optJSONObject("browseEndpoint")
+            ?.optNonNullString("browseId")
+            ?.trim()
+            .orEmpty()
+        if (browseId.isEmpty()) return null
+        val validBrowseId = when (kind) {
+            KIND_ALBUM -> browseId.startsWith("MPRE")
+            KIND_PLAYLIST -> browseId.startsWith("VL") || browseId.startsWith("PL")
+            else -> true
+        }
+        if (!validBrowseId) return null
+
+        val title = musicFlexColumnText(renderer.optJSONArray("flexColumns"), 0).ifEmpty { return null }
+        val subtitle = musicFlexColumnText(renderer.optJSONArray("flexColumns"), 1)
+        val thumbnail = extractMusicThumbnail(renderer).orEmpty()
+        return YouTubeCollectionItem(
+            browseId = browseId,
+            title = title,
+            subtitle = subtitle,
+            thumbnailUrl = thumbnail,
+            kind = kind,
+        )
+    }
+
+    private fun musicFlexColumnText(columns: JSONArray?, index: Int): String {
+        val column = columns?.optJSONObject(index) ?: return ""
+        val text = column.optJSONObject("musicResponsiveListItemFlexColumnRenderer")
+            ?.optJSONObject("text")
+        return extractText(text)
+    }
+
+    private fun musicFixedColumnText(columns: JSONArray?, index: Int): String {
+        val column = columns?.optJSONObject(index) ?: return ""
+        val text = column.optJSONObject("musicResponsiveListItemFixedColumnRenderer")
+            ?.optJSONObject("text")
+        return extractText(text)
+    }
+
+    private fun extractMusicThumbnail(renderer: JSONObject): String? {
+        val thumbRenderer = renderer.optJSONObject("thumbnail")
+            ?.optJSONObject("musicThumbnailRenderer")
+        val nested = thumbRenderer?.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+            ?: renderer.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+        return extractLastThumbnailUrl(nested)
+    }
+
+    private fun collectionSubtitleArtist(collection: YouTubeCollectionItem): String {
+        if (collection.kind != KIND_ALBUM) return ""
+        val parts = collection.subtitle.split("•").map { it.trim() }
+        if (parts.size < 2 || !parts[0].equals("Album", ignoreCase = true)) return ""
+        val candidate = parts[1]
+        return candidate.takeUnless { value -> value.isNotEmpty() && value.all { ch -> ch.isDigit() } }.orEmpty()
+    }
+
+    private fun looksLikePlayCount(text: String): Boolean {
+        val lower = text.lowercase()
+        return lower.endsWith(" plays") || lower.endsWith(" views") || lower.endsWith(" like")
+    }
+
+    private fun findWatchVideoId(node: Any?): String? {
+        when (node) {
+            is JSONArray -> {
+                for (i in 0 until node.length()) {
+                    findWatchVideoId(node.opt(i))?.let { return it }
+                }
+            }
+
+            is JSONObject -> {
+                node.optJSONObject("watchEndpoint")
+                    ?.optNonNullString("videoId")
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { return it }
+
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    findWatchVideoId(node.opt(keys.next()))?.let { return it }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun findFirstObject(node: Any?, key: String): JSONObject? {
+        when (node) {
+            is JSONObject -> {
+                node.optJSONObject(key)?.let { return it }
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    findFirstObject(node.opt(keys.next()), key)?.let { return it }
+                }
+            }
+
+            is JSONArray -> {
+                for (i in 0 until node.length()) {
+                    findFirstObject(node.opt(i), key)?.let { return it }
+                }
+            }
+        }
+        return null
+    }
+
     suspend fun resolve(input: String): YouTubeTrackResult = withContext(Dispatchers.IO) {
         val startedAt = System.currentTimeMillis()
         val raw = input.trim()
@@ -831,6 +1075,13 @@ class YouTubeMusicClient(
         private const val WATCH_URL = "https://www.youtube.com/watch"
         private const val SEARCH_URL = "https://www.youtube.com/youtubei/v1/search?prettyPrint=false"
         private const val PLAYER_URL = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
+        private const val MUSIC_SEARCH_URL = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false"
+        private const val MUSIC_BROWSE_URL = "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false"
+        private const val ALBUM_FILTER_PARAMS = "EgWKAQIYAWoKEAkQChAFEAMQChgB"
+        private const val PLAYLIST_FILTER_PARAMS = "EgWKAQIoAWoKEAkQChAFEAMQChgB"
+        private const val KIND_ALBUM = "album"
+        private const val KIND_PLAYLIST = "playlist"
+        private const val MUSIC_CLIENT_VERSION = "1.20261130.07.00"
         private const val SUGGEST_URL =
             "https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=id&gl=id&q="
         private const val ORIGIN = "https://www.youtube.com"
@@ -849,6 +1100,18 @@ class YouTubeMusicClient(
             deviceModel = "RealityDevice17,1",
             osName = "visionOS",
             osVersion = "26.5.23O471",
+            sendWebHeaders = true,
+        )
+
+        private val MUSIC_PROFILE = PlayerClientProfile(
+            name = "WEB_REMIX",
+            headerId = "67",
+            version = MUSIC_CLIENT_VERSION,
+            userAgent = USER_AGENT,
+            deviceMake = "Apple",
+            deviceModel = "Macintosh",
+            osName = "Macintosh",
+            osVersion = "10_15_7",
             sendWebHeaders = true,
         )
 

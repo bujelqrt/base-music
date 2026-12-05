@@ -20,6 +20,19 @@ data class YouTubeHomeSection(
     val items: List<YouTubeSearchItem>,
 )
 
+data class YouTubeCollectionItem(
+    val browseId: String,
+    val title: String,
+    val subtitle: String,
+    val thumbnailUrl: String,
+    val kind: String,
+)
+
+data class YouTubeCollectionSearchResult(
+    val albums: List<YouTubeCollectionItem> = emptyList(),
+    val playlists: List<YouTubeCollectionItem> = emptyList(),
+)
+
 data class RawAudioFormat(
     val url: String,
     val mimeType: String,

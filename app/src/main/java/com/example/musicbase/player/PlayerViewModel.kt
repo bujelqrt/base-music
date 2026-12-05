@@ -45,6 +45,7 @@ import com.example.musicbase.data.youtube.YouTubeAudioStream
 import com.example.musicbase.data.youtube.YouTubeHomeSection
 import com.example.musicbase.data.youtube.YouTubeMusicClient
 import com.example.musicbase.data.youtube.YouTubeMusicParser
+import com.example.musicbase.data.youtube.YouTubeCollectionItem
 import com.example.musicbase.data.youtube.YouTubeSearchItem
 import com.example.musicbase.data.youtube.YouTubeStreamHeaderRegistry
 import com.example.musicbase.data.youtube.YouTubeTrackResult
@@ -74,6 +75,12 @@ data class PlayerUiState(
     val selectedMoodId: String = "all",
     val searchSuggestions: List<String> = emptyList(),
     val searchResults: List<YouTubeSearchItem> = emptyList(),
+    val searchAlbums: List<YouTubeCollectionItem> = emptyList(),
+    val searchPlaylists: List<YouTubeCollectionItem> = emptyList(),
+    val selectedCollection: YouTubeCollectionItem? = null,
+    val collectionTracks: List<YouTubeSearchItem> = emptyList(),
+    val isLoadingCollection: Boolean = false,
+    val collectionErrorMessage: String? = null,
     val spotifyResults: List<PlatformTrack> = emptyList(),
     val isSearchingSpotify: Boolean = false,
     val spotifyErrorMessage: String? = null,
@@ -143,6 +150,8 @@ class PlayerViewModel(
     private var homeFeedJob: Job? = null
     private var searchSuggestJob: Job? = null
     private var searchCatalogJob: Job? = null
+    private var collectionSearchJob: Job? = null
+    private var collectionTracksJob: Job? = null
     private var spotifySearchJob: Job? = null
     private var searchOnlineJob: Job? = null
     private var autoAdvanceJob: Job? = null
@@ -982,10 +991,13 @@ class PlayerViewModel(
         if (YouTubeMusicParser.extractVideoId(trimmed) != null) {
             searchSuggestJob?.cancel()
             searchCatalogJob?.cancel()
+            collectionSearchJob?.cancel()
             spotifySearchJob?.cancel()
             _uiState.update {
                 it.copy(
                     searchSuggestions = emptyList(),
+                    searchAlbums = emptyList(),
+                    searchPlaylists = emptyList(),
                     isSearchingCatalog = false,
                     isSearchingSpotify = false,
                     spotifyResults = emptyList(),
@@ -1034,6 +1046,8 @@ class PlayerViewModel(
                 _uiState.update { it.copy(isSearchingCatalog = false) }
             }
         }
+
+        startCollectionSearch(trimmed, delayMs = 360L)
     }
 
     fun searchCatalog(queryOrUrl: String) {
@@ -1045,7 +1059,14 @@ class PlayerViewModel(
 
         searchSuggestJob?.cancel()
         if (YouTubeMusicParser.extractVideoId(trimmed) != null) {
-            _uiState.update { it.copy(searchSuggestions = emptyList()) }
+            collectionSearchJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    searchSuggestions = emptyList(),
+                    searchAlbums = emptyList(),
+                    searchPlaylists = emptyList(),
+                )
+            }
             resolveAndPlayOnline(trimmed)
             return
         }
@@ -1089,16 +1110,119 @@ class PlayerViewModel(
                 }
             }
         }
+
+        startCollectionSearch(trimmed, delayMs = 0L)
+    }
+
+    private fun startCollectionSearch(query: String, delayMs: Long) {
+        collectionSearchJob?.cancel()
+        collectionSearchJob = viewModelScope.launch {
+            if (delayMs > 0L) delay(delayMs)
+            _uiState.update {
+                it.copy(
+                    searchAlbums = emptyList(),
+                    searchPlaylists = emptyList(),
+                )
+            }
+            try {
+                val result = youTubeMusicClient.searchCollections(query, limitPerKind = 6)
+                _uiState.update {
+                    it.copy(
+                        searchAlbums = result.albums,
+                        searchPlaylists = result.playlists,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _uiState.update {
+                    it.copy(
+                        searchAlbums = emptyList(),
+                        searchPlaylists = emptyList(),
+                    )
+                }
+            }
+        }
+    }
+
+    fun openSearchCollection(collection: YouTubeCollectionItem) {
+        collectionTracksJob?.cancel()
+        _uiState.update {
+            it.copy(
+                selectedCollection = collection,
+                collectionTracks = emptyList(),
+                isLoadingCollection = true,
+                collectionErrorMessage = null,
+            )
+        }
+        collectionTracksJob = viewModelScope.launch {
+            try {
+                val tracks = youTubeMusicClient.fetchCollectionTracks(collection)
+                _uiState.update {
+                    it.copy(
+                        collectionTracks = tracks,
+                        isLoadingCollection = false,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoadingCollection = false,
+                        collectionErrorMessage = e.message?.takeIf { msg -> msg.isNotBlank() }
+                            ?: appContext.getString(R.string.search_collection_error),
+                    )
+                }
+            }
+        }
+    }
+
+    fun closeSearchCollection() {
+        collectionTracksJob?.cancel()
+        _uiState.update {
+            it.copy(
+                selectedCollection = null,
+                collectionTracks = emptyList(),
+                isLoadingCollection = false,
+                collectionErrorMessage = null,
+            )
+        }
+    }
+
+    fun playSearchCollectionTrack(item: YouTubeSearchItem) {
+        val tracks = _uiState.value.collectionTracks
+        if (tracks.none { it.videoId == item.videoId }) {
+            playYouTubeItem(item)
+            return
+        }
+        seedPlaybackQueue(
+            entries = tracks.map { it.toQueueEntry() },
+            activeVideoId = item.videoId,
+        )
+        resolveAndPlayOnline(
+            queryOrUrl = item.videoId,
+            targetVideoId = item.videoId,
+            preserveQueue = true,
+        )
     }
 
     fun clearSearch() {
         searchSuggestJob?.cancel()
         searchCatalogJob?.cancel()
+        collectionSearchJob?.cancel()
+        collectionTracksJob?.cancel()
         spotifySearchJob?.cancel()
         _uiState.update {
             it.copy(
                 searchSuggestions = emptyList(),
                 searchResults = emptyList(),
+                searchAlbums = emptyList(),
+                searchPlaylists = emptyList(),
+                selectedCollection = null,
+                collectionTracks = emptyList(),
+                isLoadingCollection = false,
+                collectionErrorMessage = null,
                 spotifyResults = emptyList(),
                 isSearchingSpotify = false,
                 spotifyErrorMessage = null,
@@ -2060,6 +2184,8 @@ class PlayerViewModel(
         homeFeedJob?.cancel()
         searchSuggestJob?.cancel()
         searchCatalogJob?.cancel()
+        collectionSearchJob?.cancel()
+        collectionTracksJob?.cancel()
         searchOnlineJob?.cancel()
         autoAdvanceJob?.cancel()
         preloadJob?.cancel()
