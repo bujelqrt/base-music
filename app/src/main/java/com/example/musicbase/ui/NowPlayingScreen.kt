@@ -419,7 +419,7 @@ fun NowPlayingScreen(
                                         PlayerLyricsPanel(
                                             lyrics = lyrics,
                                             isLoadingLyrics = uiState.isLoadingLyrics,
-                                            activeLineIndex = activeLineIndex,
+                                            activeLineIndex = activeLyricIndex,
                                             lyricsOffsetMs = uiState.lyricsOffsetMs,
                                             durationMs = durationMs,
                                             onSeekTo = onSeekTo,
