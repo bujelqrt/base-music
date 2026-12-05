@@ -2,8 +2,6 @@ package com.example.musicbase.ui
 
 import android.net.Uri
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -180,12 +178,14 @@ fun KoleksiTabContent(
     AnimatedContent(
         targetState = openCollectionId,
         transitionSpec = {
+            // Shared axis: daftar dan detail bergeser bersama, bukan saling menimpa,
+            // supaya isi keduanya tidak tampil dobel di tengah transisi.
             if (targetState != null) {
-                (slideInHorizontally(tween(280)) { full -> full } + fadeIn(tween(220))) togetherWith
-                    (slideOutHorizontally(tween(220)) { full -> -full / 6 } + fadeOut(tween(160)))
+                slideInHorizontally(tween(280)) { full -> full } togetherWith
+                    slideOutHorizontally(tween(280)) { full -> -full }
             } else {
-                (slideInHorizontally(tween(260)) { full -> -full / 6 } + fadeIn(tween(200))) togetherWith
-                    (slideOutHorizontally(tween(260)) { full -> full } + fadeOut(tween(160)))
+                slideInHorizontally(tween(280)) { full -> -full } togetherWith
+                    slideOutHorizontally(tween(280)) { full -> full }
             }
         },
         label = "koleksi_detail_transition",

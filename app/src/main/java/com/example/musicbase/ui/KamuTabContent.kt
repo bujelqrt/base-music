@@ -4,8 +4,6 @@ import android.content.Intent
 import android.media.audiofx.AudioEffect
 import android.net.Uri
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -177,12 +175,14 @@ fun KamuTabContent(
         AnimatedContent(
             targetState = activeSubView,
             transitionSpec = {
+                // Shared axis: halaman utama dan sub-halaman bergeser bersama sehingga
+                // teks kedua halaman tidak pernah bertumpuk saat transisi.
                 if (targetState != KamuSubView.ROOT) {
-                    (slideInHorizontally(tween(280)) { full -> full } + fadeIn(tween(220))) togetherWith
-                        (slideOutHorizontally(tween(220)) { full -> -full / 6 } + fadeOut(tween(160)))
+                    slideInHorizontally(tween(280)) { full -> full } togetherWith
+                        slideOutHorizontally(tween(280)) { full -> -full }
                 } else {
-                    (slideInHorizontally(tween(260)) { full -> -full / 6 } + fadeIn(tween(200))) togetherWith
-                        (slideOutHorizontally(tween(260)) { full -> full } + fadeOut(tween(160)))
+                    slideInHorizontally(tween(280)) { full -> -full } togetherWith
+                        slideOutHorizontally(tween(280)) { full -> full }
                 }
             },
             label = "kamu_subview_transition",

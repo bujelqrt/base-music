@@ -323,14 +323,10 @@ fun LibraryScreen(
                 AnimatedContent(
                     targetState = selectedNav,
                     transitionSpec = {
-                        val direction = if (targetState > initialState) 1 else -1
-                        (
-                            slideInHorizontally(tween(260)) { full -> full / 10 * direction } +
-                                fadeIn(tween(200))
-                            ) togetherWith (
-                            slideOutHorizontally(tween(220)) { full -> -full / 10 * direction } +
-                                fadeOut(tween(160))
-                            )
+                        // Fade-through: tab lama hilang lebih dulu, tab baru baru muncul
+                        // setelahnya. Dengan begitu isi dua tab tidak pernah bertumpuk.
+                        fadeIn(tween(durationMillis = 210, delayMillis = 90)) togetherWith
+                            fadeOut(tween(durationMillis = 90))
                     },
                     label = "library_tab_transition",
                 ) { tab ->
@@ -1529,12 +1525,14 @@ private fun SearchTabContent(
     AnimatedContent(
         targetState = uiState.selectedCollection,
         transitionSpec = {
+            // Shared axis: halaman lama dan halaman baru bergeser bersama (tidak saling
+            // menimpa), jadi tidak ada teks yang tampil dobel saat transisi.
             if (targetState != null) {
-                (slideInHorizontally(tween(280)) { full -> full } + fadeIn(tween(220))) togetherWith
-                    fadeOut(tween(160))
+                slideInHorizontally(tween(280)) { full -> full } togetherWith
+                    slideOutHorizontally(tween(280)) { full -> -full }
             } else {
-                fadeIn(tween(220)) togetherWith
-                    (slideOutHorizontally(tween(280)) { full -> full } + fadeOut(tween(160)))
+                slideInHorizontally(tween(280)) { full -> -full } togetherWith
+                    slideOutHorizontally(tween(280)) { full -> full }
             }
         },
         label = "search_collection_transition",
