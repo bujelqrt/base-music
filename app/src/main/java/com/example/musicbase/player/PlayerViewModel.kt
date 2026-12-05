@@ -1017,85 +1017,38 @@ class PlayerViewModel(
             return
         }
 
-        val playlistIntent = applyPlaylistIntent(trimmed)
-        if (isGenericPlaylistQuery(trimmed)) {
-            // Kueri hanya "playlist": tampilkan saran pencarian (mis. "playlist jawa")
-            // agar pengguna memilih playlist yang diinginkan, bukan hasil acak.
-            searchCatalogJob?.cancel()
-            collectionSearchJob?.cancel()
-            spotifySearchJob?.cancel()
-            _uiState.update {
-                it.copy(
-                    searchResults = emptyList(),
-                    searchAlbums = emptyList(),
-                    searchPlaylists = emptyList(),
-                    spotifyResults = emptyList(),
-                    spotifyErrorMessage = null,
-                    isSearchingCatalog = false,
-                    isSearchingCollections = false,
-                    isSearchingSpotify = false,
-                    hasSearchedCatalog = false,
-                    onlineErrorMessage = null,
-                    isSuggestionMode = true,
-                )
-            }
-            searchSuggestJob?.cancel()
-            searchSuggestJob = viewModelScope.launch {
-                delay(170L)
-                val suggestions = youTubeMusicClient.fetchSearchSuggestions(trimmed, limit = 10)
-                if (suggestions.isEmpty()) {
-                    searchCatalog(trimmed)
-                    return@launch
-                }
-                _uiState.update { it.copy(searchSuggestions = suggestions) }
-            }
-            return
+        // Selama pengguna masih mengetik, tampilkan saran pencarian saja (seperti YouTube).
+        // Pencarian penuh baru dijalankan saat enter/ikon cari ditekan atau saran dipilih.
+        applyPlaylistIntent(trimmed)
+        searchCatalogJob?.cancel()
+        collectionSearchJob?.cancel()
+        spotifySearchJob?.cancel()
+        _uiState.update {
+            it.copy(
+                searchResults = emptyList(),
+                searchAlbums = emptyList(),
+                searchPlaylists = emptyList(),
+                spotifyResults = emptyList(),
+                spotifyErrorMessage = null,
+                isSearchingCatalog = false,
+                isSearchingCollections = false,
+                isSearchingSpotify = false,
+                hasSearchedCatalog = false,
+                onlineErrorMessage = null,
+                isSuggestionMode = true,
+            )
         }
-        if (_uiState.value.isSuggestionMode) {
-            _uiState.update { it.copy(isSuggestionMode = false) }
-        }
-        if (!playlistIntent && trimmed.length >= MIN_SPOTIFY_QUERY_LENGTH) {
-            startSpotifySearch(trimmed, limit = 8)
-        }
-
         searchSuggestJob?.cancel()
         searchSuggestJob = viewModelScope.launch {
             delay(170L)
-            val suggestions = youTubeMusicClient.fetchSearchSuggestions(trimmed, limit = 5)
+            val suggestions = youTubeMusicClient.fetchSearchSuggestions(trimmed, limit = 10)
+            if (suggestions.isEmpty()) {
+                // Saran gagal dimuat (mis. koneksi bermasalah): pakai pencarian biasa.
+                viewModelScope.launch { searchCatalog(trimmed) }
+                return@launch
+            }
             _uiState.update { it.copy(searchSuggestions = suggestions) }
         }
-
-        searchCatalogJob?.cancel()
-        searchCatalogJob = viewModelScope.launch {
-            delay(320L)
-            _uiState.update {
-                it.copy(
-                    isSearchingCatalog = true,
-                    hasSearchedCatalog = true,
-                    onlineErrorMessage = null,
-                )
-            }
-            try {
-                val results = youTubeMusicClient.searchTracks(
-                    query = trimmed,
-                    limit = 10,
-                    shortSongsOnly = false,
-                )
-                _uiState.update {
-                    it.copy(
-                        searchResults = results,
-                        isSearchingCatalog = false,
-                        onlineErrorMessage = null,
-                    )
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                _uiState.update { it.copy(isSearchingCatalog = false) }
-            }
-        }
-
-        startCollectionSearch(trimmed, delayMs = 360L)
     }
 
     fun searchCatalog(queryOrUrl: String) {
@@ -1229,15 +1182,6 @@ class PlayerViewModel(
             }
         }
         return wantsPlaylist
-    }
-
-    /**
-     * Kueri yang hanya berisi kata umum seperti "playlist" tidak bisa dijadikan
-     * pencarian langsung: hasinya acak. Untuk itu tampilkan saran pencarian dulu.
-     */
-    private fun isGenericPlaylistQuery(query: String): Boolean {
-        val normalized = query.trim().lowercase(Locale.US).replace(WHITESPACE_REGEX, " ")
-        return normalized in GENERIC_PLAYLIST_QUERIES
     }
 
     fun openSearchCollection(collection: YouTubeCollectionItem) {
@@ -2328,8 +2272,6 @@ class PlayerViewModel(
         private const val DOWNLOAD_RETRY_DELAY_MS = 600L
         private const val MIN_SPOTIFY_QUERY_LENGTH = 2
         private val PLAYLIST_INTENT_KEYWORDS = listOf("playlist", "play list", "mixtape")
-        private val GENERIC_PLAYLIST_QUERIES = setOf("playlist", "playlists", "play list", "mixtape")
-        private val WHITESPACE_REGEX = Regex("\\s+")
         private const val SPOTIFY_SEARCH_DEBOUNCE_MS = 650L
 
         fun provideFactory(

@@ -1804,14 +1804,18 @@ private fun SearchTabContent(
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(top = 2.dp, bottom = bottomContentPadding),
                         ) {
-                            item(key = "search_filters") {
-                                SearchFilterRow(
-                                    selected = filter,
-                                    onSelect = { selected ->
-                                        focusManager.clearFocus()
-                                        onSearchFilterChange(selected)
-                                    },
-                                )
+                            // Saat masih mengetik (mode saran) chip filter disembunyikan,
+                            // sama seperti YouTube: pilih saran dulu, baru hasil tampil.
+                            if (!uiState.isSuggestionMode) {
+                                item(key = "search_filters") {
+                                    SearchFilterRow(
+                                        selected = filter,
+                                        onSelect = { selected ->
+                                            focusManager.clearFocus()
+                                            onSearchFilterChange(selected)
+                                        },
+                                    )
+                                }
                             }
 
                             if ((filter == SearchFilter.ALL || uiState.isSuggestionMode) &&
